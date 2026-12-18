@@ -36,4 +36,27 @@ describe('state-machine & model parser', () => {
     expect(inferDepartmentFromContext({ roleHint: 'ChatGPT Share Reader', typeNameHint: 'browser' }).department).toBe('research');
     expect(inferDepartmentFromContext({ isRoot: true }).department).toBe('hq');
   });
+
+  it('maps Codex tools and preserves explicit roles ahead of specialties', () => {
+    expect(mapToolToWorkState('exec_command', '运行测试')).toBe('testing');
+    expect(mapToolToWorkState('exec_command', '执行命令')).toBe('running_command');
+    expect(mapToolToWorkState('apply_patch')).toBe('coding');
+    expect(mapToolToWorkState('web_search')).toBe('researching');
+    expect(mapToolToWorkState('spawn_agent')).toBe('planning');
+    expect(mapToolToWorkState('update_plan')).toBe('planning');
+    expect(mapToolToWorkState('wait_agent')).toBe('waiting');
+    expect(mapToolToWorkState('request_user_input')).toBe('waiting');
+
+    const infer = (roleHint: string, typeNameHint?: string, isRoot = false) =>
+      inferDepartmentFromContext({ roleHint, typeNameHint, isRoot, isCodex: true }).department;
+    expect(infer('architect', 'design', true)).toBe('hq');
+    expect(infer('architect', 'design')).toBe('architecture');
+    expect(infer('explorer', 'docs')).toBe('research');
+    expect(infer('reviewer', 'test')).toBe('security_review');
+    expect(infer('tester')).toBe('qa');
+    expect(infer('developer', 'design')).toBe('design');
+    expect(infer('quick-worker', 'docs')).toBe('docs');
+    expect(infer('default', 'devops')).toBe('devops');
+    expect(infer('worker')).toBe('engineering');
+  });
 });

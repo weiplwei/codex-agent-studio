@@ -22,17 +22,34 @@ export const WORK_STATE_LABELS: Record<AgentWorkState, string> = {
 const TEST_COMMAND_PATTERN = /\b(vitest|jest|pytest|playwright|mocha|unittest|npm\s+test|pnpm\s+test|yarn\s+test|cargo\s+test|go\s+test|tsc\s+--noEmit|typecheck)\b/i;
 const DOC_FILE_PATTERN = /\.(md|mdx|txt|rst)$/i;
 const DESIGN_FILE_PATTERN = /\.(css|scss|svg|png|jpg|webp|tsx|jsx)$/i;
+const CODEX_SPECIALTIES: ReadonlyArray<[RegExp, DepartmentId, JobRole]> = [
+  [/\b(?:architect|architecture)\b/, 'architecture', 'architect'],
+  [/\b(?:explorer|research|researcher|browser)\b/, 'research', 'researcher'],
+  [/\b(?:tester|test|testing|qa)\b/, 'qa', 'qa_engineer'],
+  [/\b(?:review|reviewer|security)\b/, 'security_review', 'reviewer'],
+  [/\b(?:design|designer|ui|ux|image)\b/, 'design', 'designer'],
+  [/\b(?:docs?|writer|documentation)\b/, 'docs', 'writer'],
+  [/\b(?:devops|ops|build|deploy|deployment|docker)\b/, 'devops', 'devops'],
+];
+
+function matchCodexSpecialty(hint: string): { department: DepartmentId; role: JobRole } | null {
+  const match = CODEX_SPECIALTIES.find(([pattern]) => pattern.test(hint));
+  return match ? { department: match[1], role: match[2] } : null;
+}
 
 /**
- * Maps real Antigravity tool names and optional args to an honest, non-fabricated AgentWorkState.
+ * Maps tool names and optional labels to work states.
  */
 export function mapToolToWorkState(toolName?: string | null, argsSummary?: string | null): AgentWorkState {
   if (!toolName) return 'processing';
   const name = toolName.toLowerCase();
 
   if (name === 'ask_question') return 'awaiting_approval';
+  if (['wait_agent', 'wait', 'request_user_input'].includes(name)) return 'waiting';
   if (
     name === 'update_steps' ||
+    name === 'update_plan' ||
+    name === 'spawn_agent' ||
     name === 'enter_plan_mode' ||
     name === 'exit_plan_mode' ||
     name === 'update_focus' ||
@@ -54,12 +71,14 @@ export function mapToolToWorkState(toolName?: string | null, argsSummary?: strin
   if (
     name === 'edit_file' ||
     name === 'write_file' ||
+    name === 'apply_patch' ||
     name.includes('apply_edits')
   ) {
     return 'coding';
   }
   if (
     name === 'search_web' ||
+    name === 'web_search' ||
     name === 'batch_search' ||
     name === 'webview_browser' ||
     name.includes('search_docs') ||
@@ -69,8 +88,8 @@ export function mapToolToWorkState(toolName?: string | null, argsSummary?: strin
   ) {
     return 'researching';
   }
-  if (name === 'run_command' || name.includes('run_checks')) {
-    if (argsSummary && TEST_COMMAND_PATTERN.test(argsSummary)) {
+  if (name === 'run_command' || name === 'exec_command' || name.includes('run_checks')) {
+    if (argsSummary && (argsSummary === '运行测试' || TEST_COMMAND_PATTERN.test(argsSummary))) {
       return 'testing';
     }
     return 'running_command';
@@ -88,10 +107,18 @@ export function inferDepartmentFromContext(opts: {
   toolName?: string | null;
   filePath?: string | null;
   isRoot?: boolean;
+  isCodex?: boolean;
 }): { department: DepartmentId; role: JobRole } {
   // Prioritize explicit Role hint over generic subagent TypeName (e.g. TypeName "research" acting as Security Reviewer)
-  const roleOnly = (opts.roleHint ?? '').toLowerCase();
-  const hint = `${roleOnly} ${(opts.typeNameHint ?? '').toLowerCase()}`;
+  const roleOnly = (opts.roleHint ?? '').trim().toLowerCase();
+  const typeOnly = (opts.typeNameHint ?? '').trim().toLowerCase();
+  if (opts.isCodex) {
+    if (opts.isRoot) return { department: 'hq', role: 'general_manager' };
+    return matchCodexSpecialty(roleOnly) ?? matchCodexSpecialty(typeOnly) ??
+      { department: 'engineering', role: 'developer' };
+  }
+
+  const hint = `${roleOnly} ${typeOnly}`;
 
   const matchByText = (text: string): { department: DepartmentId; role: JobRole } | null => {
     if (text.includes('security') || text.includes('review') || text.includes('审查') || text.includes('安全')) {

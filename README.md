@@ -1,89 +1,75 @@
-# AI Agent Studio — Antigravity Edition (反重力 Q版多智能体虚拟工作室)
+# Codex 工作室 · 星愿浮岛
 
-将 Antigravity 的主 Agent、Subagents、多模型协作、任务分配与工具执行过程，转化为一个有生命力的 **2.5D 等距视角 Q版虚拟工作室**。
+这是基于 [AI Agent Studio](https://github.com/weiplwei/ai-agent-studio) 的本地 Codex 版。打开办公室就能看到目前有哪些 Codex 线程在工作。场景与换装均在本地运行，不会为了显示状态调用模型。
 
-- 🏡 **不是冷冰冰的数据大屏**：采用《动物森友会》《星露谷物语》《开罗游戏》风格的暖色木质/鼠尾草/奶油色调，包含 12 个功能分区、Q 版大头员工、可自定义形象、昼夜窗景与天气、休息区与工作室小柴犬「Mochi」。
-- 🔌 **真实 Antigravity 数据驱动**：通过只读增量监听本地 `~/.gemini/antigravity/brain/*/transcript.jsonl`、官方生命周期 `hooks.json` 与可选 `ConversationService` HTTP+JSON API 驱动角色行为，绝不伪造进度或泄露 `thinking` 私有推理。
-- 🪶 **零额外 Token 消耗**：所有场景渲染、A* 寻路、休息活动、天气与趣味经验计算 100% 在本地运行。
+![星愿浮岛主楼](packages/web/public/scenes/starhouse.png)
 
----
+| 天台花园 | B1 潮玩会所 | B2 星梦宿舍 |
+| --- | --- | --- |
+| ![天台夜景](packages/web/public/scenes/roof-night.png) | ![会所夜景](packages/web/public/scenes/club-night.png) | ![宿舍夜景](packages/web/public/scenes/dorm-night.png) |
 
-## 快速上手 (Windows)
+## 获取 Codex 版
 
-### 0. 另一台 Windows PC 快速部署
-在任意新电脑上只需 3 条命令即可完成安装并接入本机 Antigravity（Node.js >= 20）：
+[下载 Codex 版 ZIP](https://github.com/weiplwei/ai-agent-studio/archive/refs/heads/codex/starhouse.zip) 并解压，或使用 Git 单独检出此分支。主分支保留反重力版。
+
 ```powershell
-git clone https://github.com/weiplwei/ai-agent-studio.git
-cd ai-agent-studio
-.\scripts\install.ps1
-.\scripts\install-antigravity-plugin.ps1
+git clone --branch codex/starhouse --single-branch https://github.com/weiplwei/ai-agent-studio.git codex-studio
+cd codex-studio
 ```
-安装脚本会自动按当前克隆目录生成插件路径配置，之后打开 Antigravity 或运行任务即可自动拉起工作室。
 
-### 1. 一键安装与构建
-双击运行或执行：
+## 在 Codex 右侧自动打开
+
+Windows 桌面版使用用户级 `$codex-studio` Skill。在工作室目录执行一次 `npm run studio:install`，然后在 Codex 里开始任务。需要 Node.js 20.11 以上版本、npm 和可运行本机脚本的 PowerShell。启动器会检查本机服务、首页及其脚本和样式，再通过 `open_in_codex` 打开当前对话的右侧预览。所有本地项目共用一个工作室，子 Agent 和无人值守任务不会另开面板。
+
+- 每次启动由主 Agent 按用户指令执行，依赖桌面端提供面板工具。后台对话的打开请求可能排队，切回对话后显示。若旧对话还没加载新指令，可直接输入 `$codex-studio`。若原标签停在连接错误页，服务启动后刷新一次。
+- 彻底退出 Codex 时，自动启动的服务会一起停止。关闭标签或结束一轮任务不会影响其他对话。若已有手动启动的独立服务，Skill 会复用它，仍由原启动者停止。
+- 安装器写入 `~/.agents/skills/codex-studio/SKILL.md`，在 Codex 用户指令文件中追加带标记的一小段，并在修改前保留同目录备份。不会更改 hooks、审批设置或反重力插件。移动本仓库后重新执行安装命令。执行 `npm run studio:uninstall` 移除自动启动指令和 Skill，保留工作室数据。可用 `npm run test:desktop` 在临时端口测试宿主退出和重启。
+
+## 手动独立启动
+
+Windows 双击根目录的 **启动工作室.bat**。首次启动会检查 Node.js 20.11 以上版本和 npm，缺少依赖时按锁文件安装并构建。浏览器入口为 [127.0.0.1:4319](http://127.0.0.1:4319/)。关闭浏览器后监听仍在后台运行，双击 **停止工作室.bat** 结束由启动器管理的服务。
+
 ```powershell
-.\scripts\install.ps1
-```
-（或直接双击 `scripts\install.bat`）
-
-### 2. 一键启动与打开浏览器
-```powershell
-.\scripts\start.ps1
-```
-（或双击 `scripts\start.bat`；加 `-NoBrowser` 参数可仅后台启动服务）
-
-默认仅在本地回环地址监听：`http://127.0.0.1:4318`
-
-### 3. 一键停止
-```powershell
+.\scripts\start.ps1 -NoBrowser
 .\scripts\stop.ps1
 ```
-（或双击 `scripts\stop.bat`）
 
-### 4. 推荐：安装为 Antigravity 原生插件（任务启动自动拉起，反重力关闭自动退出）
+自定义端口时为两个命令传同一个 `-Port`。也可以运行 `npm ci`、`npm run build`、`npm start` 前台启动，按 Ctrl+C 结束。修改代码后需要重新构建并重启服务。
+
+## 在楼里逛逛
+
+- **实况** 默认显示全部项目。左上角选择工作区，点击角色看真实模型、分工、用量、工具状态和上下级关系。灰白名牌表示待命，绿色表示绑定中的实况员工，演示采用橙色。一个员工只绑定一个线程，超出岗位数的并发线程使用额外角色。
+- **楼层** 可定位到 1F、2F 或 3F。拖动平移、滚轮或右下角按钮缩放，底栏右端按钮居中。右上角的场景设置可切换昼夜、天气、动效、声音和原版等距视角。
+- **空闲时光** 在天台赏花看星星，去 B1 打乒乓球、打台球、电竞对战或健身，在 B2 午睡、换装或查看收藏柜。点击「一起来玩」召集空闲员工，拖到房间或楼层按钮可指定停留五分钟。接到任务会立即归队。
+- **抓摸鱼** 点击空闲角色，选择摸头、跳舞、敲打鞭策、上司督促或延长休息。互动只影响场景和当前浏览器的休闲纪念章。可在用户图片目录的 `AI Agent` 文件夹放置自己的动图，也可用 `STUDIO_STICKER_DIR` 指定目录。[命名示例](docs/SCENE.md) 里列出了匹配方式。没有动图时会用立绘演出。
+- **员工与换装** 打开衣橱。选择员工后点击服装缩略图立即应用，也可以跨角色选择立绘。衣橱与员工档案在切换场景和重启后保留。两种模式共用装扮偏好，演示事件不进入真实记录。
+- **项目监控** 展示近期会话、活动时间线和项目。选定工作区后可在 Git 页签按需查看工作树。**任务板** 可以保存本地任务并复制提示词。请回到 Codex 发起任务、审批或中止运行。
+- **演示** 在独立的模拟工作室中预览分工和状态。点击「实况」回到本机数据。没有会话时，GPT 在总指挥室待命，其他人会自由活动。
+
+## 员工分工
+
+| 楼层 | 员工 | 对应岗位 |
+| --- | --- | --- |
+| 3F | GPT、Gemini、Grok | 主线程总指挥、架构、检索研究 |
+| 2F | 豆包、Claude、DeepSeek、Kimi | 创意设计、软件开发、后端与算法、文档 |
+| 1F | 千问、GLM、MiniMax | 测试、审查、构建部署 |
+
+角色是员工形象。主线程由 GPT 代表，子线程按 `agent_role` 及任务路径中的岗位关键词匹配。例如 `architect` 对应 Gemini，`explorer` 对应 Grok，`tester` 对应千问，`reviewer` 对应 GLM。模型与推理档位以实际日志为准，工作室不修改 Codex 的选模和分派。
+
+## 数据范围
+
+- 仅在本机回环地址提供服务。默认从 `CODEX_HOME/sessions`（未设置时为 `~/.codex/sessions`）只读增量获取最近 40 份 rollout 日志，按文件修改时间筛选。通常每 1.5 秒检查一次，旧日期文件夹里的续聊最长约 15 秒重新发现。可用 `STUDIO_CODEX_SESSIONS_DIR` 指定其他会话目录。
+- 本地日志格式会随客户端变化。工作室根据明确的轮次、角色、工具与累计用量字段显示状态。超过 180 秒没有可识别更新的运行记录标为状态未知并释放员工，长工具返回后可恢复。监控显示每条线程最近一轮的状态和该线程累计用量，不代表账号账单。未上报的信息保留未知。
+- 不把聊天正文、私有推理、命令正文或输出转发到浏览器。项目路径、线程标识、角色、模型和用量可在本机查看。任务板中主动输入的内容、员工偏好、项目和服务启动后的活动记录存入 `data/codex/`。Git 页签与本地导出可能包含文件名、代码和路径，分享前请检查。
+- 不用安装原项目的反重力插件，不占用原版 4318 端口。手动独立启动不会写入 Codex 配置。
+
+## 开发与授权
+
 ```powershell
-.\scripts\install-antigravity-plugin.ps1
+npm ci
+npm run build
+npm run typecheck
+npm test
 ```
-安装后即可告别手动启停脚本：
-- **自动随任务/客户端拉起**：无论是 Antigravity 启动 MCP 服务，还是任意任务触发 `SessionStart` / `PreInvocation` / `PreToolUse` Hook，都会自动在后台拉起 `http://127.0.0.1:4318` 工作室服务（防并发锁 + 严格 fail-open，绝不拖慢 Antigravity）。
-- **随反重力关闭自动退出**：通过 `HostLivenessGuard` 绑定 Antigravity Language Server `/healthz` 与 MCP stdio 通道；当 Antigravity 关闭或禁用插件时，工作室后台服务自动优雅退出，不留孤儿进程。
-- **侧栏与全屏视图**：可在 Antigravity 侧栏「+」菜单或左侧全局导航打开 **AI Agent Studio** MCP App 视图，也可随时用浏览器打开 `http://127.0.0.1:4318`。
-- 随时可通过 `.\scripts\uninstall-antigravity-plugin.ps1` 干净卸载。
 
----
-
-## 已实现功能清单
-
-- **真实数据接入层**：
-  - `TranscriptAdapter`：增量只读监听本地 `brain/<id>/.system_generated/logs/transcript.jsonl`，识别模型、Token、工具调用、文件修改、`invoke_subagent` 父子关系链接、`ERROR` 与 `CANCELED`。
-  - `HookAdapter`：`POST /api/hooks/event` 接收 Antigravity `hooks.json` 实时事件并去重。
-  - `ConversationApiAdapter`：当进程环境变量包含 `ANTIGRAVITY_LS_ADDRESS` 与 `ANTIGRAVITY_CSRF_TOKEN` 时自动对接官方 `ConversationService`。
-  - `inspectGitWorkspace`：按项目工作区执行只读 `git status/diff/log` 检查并自动脱敏。
-- **2.5D Q版虚拟工作室**：
-  - 12 个房间（老板办公室、总指挥中心 HQ、会议室、架构设计部、软件开发部、创意设计部、情报研究部、测试与 QA 部、代码审查与安全部、文档与知识部、运维与部署部、温馨休息区）。
-  - 9 种岗位服饰与配饰预设，完整搭载 [lokicorvus/crosspet](https://github.com/lokicorvus/crosspet) 全套 `characters/` 角色立绘与全部换装（`Gemini`、`Claude`、`DeepSeek`、`GPT`、`Kimi`、`Grok`、`GLM`、`豆包`、`千问`、`MiniMax` 及全套多服饰与节日/休息姿态，依 **CC BY-NC-SA 4.0** 协议授权，详见 [THIRD_PARTY_NOTICES.md](file:///d:/AI/AI%20Agent%20Studio/THIRD_PARTY_NOTICES.md)），并保留「矢量 Q版小人」作为可切换外观；支持在「员工与装扮」中直接切换各角色服饰与自定义名称/部门/性格标签。
-  - A* 网格寻路、拖拽平移、滚轮缩放、点击员工打开详情抽屉、父子 Subagent 协同连线。
-  - 昼夜光照（自动/清晨/白昼/傍晚/夜间）、窗外天气（晴朗/樱吹雪/细雨/初雪）、低性能模式（24FPS + 后台降频至 5FPS）、减少动效模式与静音开关。
-- **多模型分工与项目管理**：
-  - 可配置三档模型路由策略（高能力 `pro` / 均衡 `flash` / 快速 `flash_lite`）及重试升级规则（`config/model-routing.default.json`）。
-  - 多项目自动发现、切换、归档与脱敏 JSON 导出；任务依赖管理与并发文件冲突告警。
-- **严格隔离的演示模式**：
-  - 可一键切换到「演示模式」，带醒目顶部横幅提示，完全隔离于真实数据与磁盘持久化。
-
----
-
-## 暂不支持 / 平台限制说明（如实披露）
-
-1. **独立浏览器模式下直接新建 Antigravity 会话**：当以普通桌面窗口直接运行服务端、未注入 `ANTIGRAVITY_LS_ADDRESS` 与 `ANTIGRAVITY_CSRF_TOKEN` 时，老板办公室的「直接派发真实会话」按钮会诚实禁用并说明原因（可改用 Antigravity 插件的 MCP App 侧栏视图发起，或一键复制提示词）。
-2. **从外部强制中止正在运行的 Antigravity 会话**：`ConversationService` 当前未公开取消运行中会话的官方 RPC，因此工作室只能取消本地排队中的任务；正在执行的 Antigravity 会话需在 Antigravity 客户端内停止。
-3. **直接点击通过安全授权弹窗**：为严守安全底线，工作室仅在检测到 `ask_question` 等交互时显示黄色 `!` 提醒，绝不绕过或代理 Antigravity 原生权限审批。
-4. **部分外部工具/子会话的 Token 统计**：若对应 JSONL 记录中未写入 `input_tokens` / `output_tokens` 字段，界面会明确标注「未知/不可用」。
-
----
-
-## 后续扩展建议
-
-1. 增加自定义家具拖拽排版保存（持久化房间道具坐标）。
-2. 为 `ConversationService` 补充项目过滤与多标签联动筛选。
-3. 接入更多平台适配器（如本地 Ollama / OpenAI-compatible 网关日志适配器），复用同一 `StudioEvent` 标准总线。
+原项目代码许可见 [LICENSE](LICENSE)。[CrossPet 原始立绘、换装及署名](THIRD_PARTY_NOTICES.md) 采用 CC BY-NC-SA 4.0，仅限非商业使用。另见[昼夜场景与美术记录](docs/SCENE.md)。

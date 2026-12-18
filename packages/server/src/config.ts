@@ -5,6 +5,8 @@ import type { ModelRoutingPolicy, StudioSettings } from '@studio/shared';
 import { DEFAULT_MODEL_ROUTING_POLICY } from '@studio/shared';
 
 export interface ServerConfig {
+  edition: 'codex' | 'antigravity';
+  codexSessionsDir: string;
   host: string;
   port: number;
   dataDir: string;
@@ -41,7 +43,6 @@ function resolveDefaultWebDistDir(rootDir: string): string {
   const candidates = [
     envDir,
     path.resolve(import.meta.dirname, '..', 'web'),
-    path.resolve(import.meta.dirname, '..', '..', 'web'),
     path.join(rootDir, 'packages', 'web', 'dist'),
   ].filter((x): x is string => Boolean(x));
 
@@ -68,7 +69,8 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
   const routingJson = readJsonSafe<ModelRoutingPolicy>(path.join(rootDir, 'config', 'model-routing.default.json'));
 
   const envPort = process.env.STUDIO_PORT ? Number(process.env.STUDIO_PORT) : undefined;
-  const envHost = process.env.STUDIO_HOST;
+  const edition = overrides.edition ?? (overrides.antigravityBrainDir !== undefined ? 'antigravity' : 'codex');
+  const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
   const envBrainDir = process.env.ANTIGRAVITY_BRAIN_DIR;
   const envDataDir = process.env.STUDIO_DATA_DIR;
 
@@ -81,9 +83,11 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
   const uiDefaultsRaw = (studioJson.uiDefaults ?? {}) as Partial<ServerConfig['uiDefaults']>;
 
   const cfg: ServerConfig = {
-    host: overrides.host ?? envHost ?? (typeof studioJson.host === 'string' ? studioJson.host : '127.0.0.1'),
-    port: overrides.port ?? (Number.isFinite(envPort) ? envPort! : typeof studioJson.port === 'number' ? studioJson.port : 4318),
-    dataDir: overrides.dataDir ?? envDataDir ?? path.join(rootDir, 'data'),
+    edition,
+    codexSessionsDir: overrides.codexSessionsDir ?? process.env.STUDIO_CODEX_SESSIONS_DIR ?? path.join(codexHome, 'sessions'),
+    host: '127.0.0.1',
+    port: overrides.port ?? (Number.isFinite(envPort) ? envPort! : typeof studioJson.port === 'number' ? studioJson.port : 4319),
+    dataDir: overrides.dataDir ?? envDataDir ?? path.join(rootDir, 'data', edition),
     antigravityBrainDir: overrides.antigravityBrainDir ?? envBrainDir ?? configuredBrainDir,
     maxVisibleAgents: overrides.maxVisibleAgents ?? (typeof studioJson.maxVisibleAgents === 'number' ? studioJson.maxVisibleAgents : 18),
     maxConcurrency: overrides.maxConcurrency ?? (typeof studioJson.maxConcurrency === 'number' ? studioJson.maxConcurrency : 4),

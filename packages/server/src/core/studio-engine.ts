@@ -19,9 +19,10 @@ import type {
 } from '@studio/shared';
 import {
   WORK_STATE_LABELS,
+  ROLE_LABELS,
   calculateLevelFromXp,
   computeAchievements,
-  createDefaultRoster,
+  createCodexRoster,
   inferDepartmentFromContext,
   mapToolToWorkState,
   parseModelInfo,
@@ -65,26 +66,33 @@ export class StudioEngine {
   private mode: 'live' | 'demo' = 'live';
   private readonly listeners = new Set<(snapshot: StudioSnapshot) => void>();
   private notifyTimer: NodeJS.Timeout | null = null;
+  private codexHost: boolean;
+  private readonly codexHints = new WeakMap<AgentInstance, { roleHint?: string; typeNameHint?: string }>();
+  private readonly codexEnded = new WeakSet<AgentInstance>();
+  private readonly codexPendingTools = new WeakMap<AgentInstance, Set<string>>();
+  private readonly codexEstablishedName = new WeakSet<AgentInstance>();
 
   constructor(opts: {
     store: JsonStore;
     defaultSettings: StudioSettings;
     defaultRouting: ModelRoutingPolicy;
     capabilities: StudioCapabilities;
+    host?: 'codex';
     historyLimit?: number;
   }) {
     this.store = opts.store;
     this.historyLimit = opts.historyLimit ?? 400;
     this.capabilities = opts.capabilities;
+    this.codexHost = opts.host === 'codex';
 
     const loaded = this.store.loadAll(opts.defaultSettings, opts.defaultRouting);
     this.settings = loaded.settings;
     this.modelRouting = loaded.modelRouting;
 
     this.live = {
-      activeProjectId: loaded.activeProjectId,
+      activeProjectId: this.codexHost && loaded.activeProjectId === 'proj-default' ? null : loaded.activeProjectId,
       projects: loaded.projects,
-      roster: loaded.roster,
+      roster: this.codexHost ? createCodexRoster(loaded.roster) : loaded.roster,
       agents: new Map(),
       tasks: loaded.tasks,
       approvals: [],
@@ -96,15 +104,15 @@ export class StudioEngine {
       const now = new Date().toISOString();
       const defaultProj: ProjectRecord = {
         id: 'proj-default',
-        name: '默认工作室空间 (Antigravity)',
+        name: '默认工作室空间',
         workspacePath: null,
-        description: '自动汇集未指定工作区目录的 Antigravity 会话与任务',
+        description: '汇集未指定工作区目录的会话与任务',
         archived: false,
         createdAt: now,
         updatedAt: now,
       };
       this.live.projects.push(defaultProj);
-      this.live.activeProjectId = defaultProj.id;
+      this.live.activeProjectId = this.codexHost ? null : defaultProj.id;
       this.store.saveProjects(this.live.projects, this.live.activeProjectId);
     }
 
@@ -236,13 +244,16 @@ export class StudioEngine {
     return container.projects.find((p) => p.id === projectId);
   }
 
-  ensureProjectForWorkspace(workspacePath: string | null | undefined, container: EngineStateContainer): string {
+  ensureProjectForWorkspace(workspacePath: string | null | undefined, container: EngineStateContainer, replay = false): string {
     if (!workspacePath) {
       return container.activeProjectId ?? container.projects[0]?.id ?? 'proj-default';
     }
-    const normalized = path.normalize(workspacePath).toLowerCase();
+    const normalizeWorkspace = (value: string) => process.platform === 'win32'
+      ? path.resolve(value).toLowerCase()
+      : path.resolve(value);
+    const normalized = normalizeWorkspace(workspacePath);
     const existing = container.projects.find(
-      (p) => p.workspacePath && path.normalize(p.workspacePath).toLowerCase() === normalized,
+      (p) => p.workspacePath && normalizeWorkspace(p.workspacePath) === normalized,
     );
     if (existing) return existing.id;
 
@@ -252,14 +263,14 @@ export class StudioEngine {
       id: `proj-${crypto.createHash('sha1').update(normalized).digest('hex').slice(0, 8)}`,
       name: baseName,
       workspacePath,
-      description: `自动发现的 Antigravity 工作区：${workspacePath}`,
+      description: '从会话识别的工作区',
       archived: false,
       createdAt: now,
       updatedAt: now,
       isDemo: container === this.demo,
     };
     container.projects.push(newProj);
-    if (container === this.live) {
+    if (container === this.live && !replay) {
       this.store.saveProjects(container.projects, container.activeProjectId);
     }
     return newProj.id;
@@ -450,20 +461,33 @@ export class StudioEngine {
    * Central event reducer. Routes demo events strictly to `demo` container and live events to `live`.
    */
   applyEvent(event: StudioEvent): void {
+    const isCodex = event.source === 'codex';
+    if (isCodex && !event.isDemo && !this.codexHost) {
+      this.codexHost = true;
+      this.live.roster = createCodexRoster(this.live.roster);
+      this.demo.roster = createCodexRoster(this.demo.roster);
+      if (this.live.activeProjectId === 'proj-default') this.live.activeProjectId = null;
+    }
     const container = event.isDemo ? this.demo : this.live;
     const isLiveContainer = container === this.live;
 
     const projectId =
       event.projectId ??
-      (event.workspacePath ? this.ensureProjectForWorkspace(event.workspacePath, container) : container.activeProjectId);
+      (event.workspacePath ? this.ensureProjectForWorkspace(event.workspacePath, container, event.replay) : undefined) ??
+      (isCodex
+        ? container.agents.get(event.parentConversationId ?? '')?.projectId ?? null
+        : container.activeProjectId);
 
     let agent = container.agents.get(event.conversationId);
+    const isNewAgent = !agent;
     if (!agent) {
       agent = this.createAgentInstance(event, projectId, container);
       container.agents.set(event.conversationId, agent);
     }
 
-    if (projectId && !agent.projectId) {
+    const previousProject = agent.projectId;
+    const previousParent = agent.parentId;
+    if (projectId && (!agent.projectId || (isCodex && (event.projectId || event.workspacePath)))) {
       agent.projectId = projectId;
     }
 
@@ -475,22 +499,35 @@ export class StudioEngine {
         parent.childIds.push(agent.conversationId);
       }
     }
+    if (event.rootConversationId) agent.rootConversationId = event.rootConversationId;
+
+    if (isCodex) {
+      if (isNewAgent || previousProject !== agent.projectId || previousParent !== agent.parentId) {
+        this.linkCodexChildren(agent, container);
+      }
+      this.updateCodexRole(agent, event, container);
+    }
 
     // Update model info if provided
     if (event.modelRaw) {
+      const changedModel = agent.modelRaw !== event.modelRaw;
       agent.modelRaw = event.modelRaw;
       const parsed = parseModelInfo(event.modelRaw);
       agent.modelDisplay = parsed.modelDisplay;
-      agent.reasoningTier = parsed.reasoningTier;
+      if (!isCodex || changedModel) agent.reasoningTier = parsed.reasoningTier;
     }
+    if (event.reasoningTier) agent.reasoningTier = event.reasoningTier;
 
     // Update real token accounting (never fake!)
     if (event.tokenUsage) {
       const inTok = event.tokenUsage.inputTokens ?? agent.tokenUsage.inputTokens;
       const cacheTok = event.tokenUsage.cacheReadTokens ?? agent.tokenUsage.cacheReadTokens;
       const outTok = event.tokenUsage.outputTokens ?? agent.tokenUsage.outputTokens;
-      if (inTok !== null || outTok !== null || cacheTok !== null) {
-        const total = (inTok ?? 0) + (outTok ?? 0);
+      const total = isCodex
+        ? event.tokenUsage.totalTokens ??
+          (inTok !== null && outTok !== null ? inTok + outTok : agent.tokenUsage.totalTokens)
+        : (inTok ?? 0) + (outTok ?? 0);
+      if (inTok !== null || outTok !== null || cacheTok !== null || (isCodex && total !== null)) {
         agent.tokenUsage = {
           available: true,
           inputTokens: inTok ?? null,
@@ -508,8 +545,8 @@ export class StudioEngine {
       agent.stepProgress = event.stepProgress;
     }
 
-    agent.updatedAt = event.timestamp;
-    agent.runtimeMs = Math.max(0, new Date(event.timestamp).getTime() - new Date(agent.startedAt).getTime());
+    if (!isCodex || Date.parse(event.timestamp) > Date.parse(agent.updatedAt)) agent.updatedAt = event.timestamp;
+    agent.runtimeMs = Math.max(0, Date.parse(agent.updatedAt) - Date.parse(agent.startedAt));
 
     let timelineSeverity: TimelineEntry['severity'] = 'info';
     let timelineSummary = '';
@@ -519,21 +556,30 @@ export class StudioEngine {
       case 'session.resumed':
       case 'agent.spawned':
       case 'agent.started': {
-        agent.isLive = event.isRunning ?? true;
-        if (event.roleHint?.trim()) {
-          agent.roleTitle = event.roleHint.trim();
-          if (!agent.rosterEmployeeId && agent.displayName.startsWith('总指挥-')) {
-            agent.displayName = event.roleHint.trim();
-          }
+        if (isCodex && !isNewAgent && (event.type === 'agent.spawned' || event.type === 'session.created')) {
+          break;
         }
-        const inferred = inferDepartmentFromContext({
-          roleHint: event.roleHint ?? agent.roleTitle,
-          typeNameHint: event.typeNameHint,
-          isRoot: !agent.parentId,
-        });
-        agent.department = inferred.department;
-        this.bindRosterIfUnbound(agent, inferred.role, container);
-        agent.workState = event.taskSummary ? 'assigned' : 'planning';
+        agent.isLive = event.isRunning ?? true;
+        if (isCodex) {
+          this.bindCodexAgent(agent, container);
+        } else {
+          if (event.roleHint?.trim()) {
+            agent.roleTitle = event.roleHint.trim();
+            if (!agent.rosterEmployeeId && agent.displayName.startsWith('总指挥-')) {
+              agent.displayName = event.roleHint.trim();
+            }
+          }
+          const inferred = inferDepartmentFromContext({
+            roleHint: event.roleHint ?? agent.roleTitle,
+            typeNameHint: event.typeNameHint,
+            isRoot: !agent.parentId,
+          });
+          agent.department = inferred.department;
+          this.bindRosterIfUnbound(agent, inferred.role, container);
+        }
+        agent.workState = isCodex
+          ? agent.isLive ? 'processing' : 'idle'
+          : event.taskSummary ? 'assigned' : 'planning';
         timelineSummary =
           event.type === 'agent.spawned'
             ? `启动子智能体 ${agent.displayName} (${agent.roleTitle})`
@@ -543,6 +589,21 @@ export class StudioEngine {
 
       case 'task.assigned': {
         agent.isLive = event.isRunning ?? true;
+        if (isCodex) {
+          this.codexEnded.delete(agent);
+          this.codexPendingTools.delete(agent);
+          agent.startedAt = event.timestamp;
+          agent.runtimeMs = 0;
+          agent.currentTaskSummary = null;
+          agent.stepProgress = event.stepProgress ?? null;
+          agent.recentTools = [];
+          agent.recentWorkLogs = [];
+          agent.modifiedFiles = [];
+          agent.lastDeliverableSummary = null;
+          agent.waitingReason = null;
+          this.resolveApprovalForAgent(agent.id, container);
+          this.bindCodexAgent(agent, container);
+        }
         agent.currentTaskSummary = event.taskSummary ? redactText(event.taskSummary, 160) : agent.currentTaskSummary;
         agent.workState = 'assigned';
         agent.lastError = null;
@@ -551,11 +612,14 @@ export class StudioEngine {
       }
 
       case 'tool.started': {
+        if (isCodex && this.codexEnded.has(agent)) break;
         agent.isLive = true;
         const mapped = mapToolToWorkState(event.toolName, event.toolArgsSummary);
         agent.workState = mapped;
         if (event.toolName === 'invoke_subagent' || event.toolName === 'swarm') {
           agent.waitingReason = '正在创建/调度子智能体';
+        } else if (event.toolName === 'request_user_input') {
+          agent.waitingReason = '等待用户在 Codex 回答';
         } else if (mapped === 'awaiting_approval') {
           agent.waitingReason = '等待老板在 Antigravity 确认提问/授权';
           this.upsertApprovalAlert(agent, event.toolArgsSummary ?? '需要老板确认', event.timestamp, container);
@@ -564,23 +628,32 @@ export class StudioEngine {
           agent.waitingReason = null;
         }
 
-        const inferred = inferDepartmentFromContext({
-          roleHint: event.roleHint ?? agent.roleTitle,
-          typeNameHint: event.typeNameHint,
-          workState: mapped,
-          toolName: event.toolName,
-          filePath: event.modifiedFiles?.[0] ?? null,
-          isRoot: !agent.parentId,
-        });
-        if (!agent.rosterEmployeeId) {
-          this.bindRosterIfUnbound(agent, inferred.role, container);
-        }
-        // Keep permanent employee's home department unless actively visiting QA/Meeting/Research
-        if (!agent.rosterEmployeeId || mapped === 'testing' || mapped === 'researching' || mapped === 'planning') {
-          agent.department = mapped === 'planning' && agent.childIds.length > 0 ? 'meeting_room' : inferred.department;
+        if (isCodex) {
+          this.bindCodexAgent(agent, container);
+        } else {
+          const inferred = inferDepartmentFromContext({
+            roleHint: event.roleHint ?? agent.roleTitle,
+            typeNameHint: event.typeNameHint,
+            workState: mapped,
+            toolName: event.toolName,
+            filePath: event.modifiedFiles?.[0] ?? null,
+            isRoot: !agent.parentId,
+          });
+          if (!agent.rosterEmployeeId) {
+            this.bindRosterIfUnbound(agent, inferred.role, container);
+          }
+          // Keep permanent employee's home department unless actively visiting QA/Meeting/Research
+          if (!agent.rosterEmployeeId || mapped === 'testing' || mapped === 'researching' || mapped === 'planning') {
+            agent.department = mapped === 'planning' && agent.childIds.length > 0 ? 'meeting_room' : inferred.department;
+          }
         }
 
         const tcId = event.toolCallId ?? `${event.stepIndex ?? Date.now()}-${event.toolName ?? 'tool'}`;
+        if (isCodex && event.toolCallId) {
+          const pending = this.codexPendingTools.get(agent) ?? new Set<string>();
+          pending.add(event.toolCallId);
+          this.codexPendingTools.set(agent, pending);
+        }
         agent.recentTools = [
           {
             id: tcId,
@@ -598,12 +671,21 @@ export class StudioEngine {
       }
 
       case 'tool.completed': {
-        const target = agent.recentTools.find((t) => t.id === event.toolCallId) ?? agent.recentTools[0];
+        if (isCodex && this.codexEnded.has(agent)) break;
+        const matchedCodexTool = Boolean(isCodex && event.toolCallId &&
+          this.codexPendingTools.get(agent)?.delete(event.toolCallId));
+        if (matchedCodexTool && agent.workState === 'unknown') {
+          agent.isLive = true;
+        }
+        const target = event.toolCallId && isCodex
+          ? agent.recentTools.find((tool) => tool.id === event.toolCallId)
+          : agent.recentTools.find((tool) => tool.id === event.toolCallId) ?? agent.recentTools[0];
         if (target) {
           target.status = event.toolError ? 'error' : 'done';
           target.completedAt = event.timestamp;
           if (event.toolError) target.error = redactText(event.toolError, 240);
         }
+        if (isCodex && !agent.isLive) break;
         if (event.toolError) {
           agent.workState = 'error';
           agent.lastError = redactText(event.toolError, 300);
@@ -611,10 +693,15 @@ export class StudioEngine {
           timelineSummary = `${agent.displayName} 工具执行出错：${redactText(event.toolError, 80)}`;
         } else {
           this.resolveApprovalForAgent(agent.id, container);
-          if (event.isRunning === false) {
+          if (!isCodex && event.isRunning === false) {
             agent.workState = 'idle';
             agent.isLive = false;
           }
+        }
+        if (isCodex && agent.isLive) {
+          const running = agent.recentTools.find((tool) => tool.status === 'running');
+          agent.workState = running ? mapToolToWorkState(running.name, running.summary) : 'processing';
+          if (agent.workState !== 'waiting') agent.waitingReason = null;
         }
         break;
       }
@@ -627,7 +714,7 @@ export class StudioEngine {
             agent.modifiedFiles = [clean, ...agent.modifiedFiles].slice(0, 30);
           }
         }
-        this.detectFileConflicts(agent, files, container);
+        if (!event.replay) this.detectFileConflicts(agent, files, container);
         if (files.length > 0) {
           this.pushWorkLog(agent, `修改文件: ${path.basename(files[0])}`);
           timelineSummary = `${agent.displayName} 修改了 ${files.map((f) => path.basename(f)).join(', ')}`;
@@ -636,6 +723,7 @@ export class StudioEngine {
       }
 
       case 'agent.waiting': {
+        if (isCodex && event.isRunning !== undefined) agent.isLive = event.isRunning;
         agent.workState = 'waiting';
         agent.waitingReason = redactText(event.waitingReason ?? '等待子任务或外部响应', 120);
         timelineSummary = `${agent.displayName} 等待中：${agent.waitingReason}`;
@@ -643,6 +731,7 @@ export class StudioEngine {
       }
 
       case 'approval.requested': {
+        if (isCodex && event.isRunning !== undefined) agent.isLive = event.isRunning;
         agent.workState = 'awaiting_approval';
         agent.waitingReason = redactText(event.waitingReason ?? '等待老板授权', 120);
         this.upsertApprovalAlert(agent, agent.waitingReason, event.timestamp, container);
@@ -662,6 +751,7 @@ export class StudioEngine {
       case 'task.failed': {
         agent.workState = 'error';
         agent.isLive = false;
+        if (isCodex) this.resolveApprovalForAgent(agent.id, container);
         agent.lastError = redactText(event.toolError ?? '任务执行失败', 300);
         timelineSeverity = 'error';
         timelineSummary = `${agent.displayName} 任务失败：${redactText(agent.lastError, 90)}`;
@@ -669,15 +759,18 @@ export class StudioEngine {
       }
 
       case 'task.recovered': {
+        this.codexEnded.delete(agent);
         agent.workState = 'processing';
         agent.lastError = null;
         agent.isLive = true;
+        if (isCodex) this.bindCodexAgent(agent, container);
         timelineSummary = `${agent.displayName} 从异常中恢复并继续运行`;
         break;
       }
 
       case 'task.completed': {
         const wasAlreadyCompleted = agent.workState === 'completed';
+        if (isCodex && this.codexEnded.has(agent)) break;
         agent.workState = 'completed';
         agent.isLive = false;
         agent.waitingReason = null;
@@ -685,12 +778,12 @@ export class StudioEngine {
           ? redactText(event.deliverableSummary, 240)
           : agent.lastDeliverableSummary;
         this.resolveApprovalForAgent(agent.id, container);
-        if (!wasAlreadyCompleted) {
+        if (!wasAlreadyCompleted && !event.replay) {
           this.awardRealCompletion(agent, container);
           container.celebrationTrigger += 1;
         }
         // Historical completions replayed at boot (>30s old) immediately return staff to lounge
-        if (agent.rosterEmployeeId && Date.now() - new Date(event.timestamp).getTime() > 30_000) {
+        if (!isCodex && agent.rosterEmployeeId && (event.replay || Date.now() - new Date(event.timestamp).getTime() > 30_000)) {
           const emp = container.roster.find((r) => r.id === agent.rosterEmployeeId);
           if (emp && emp.boundAgentId === agent.id) {
             emp.boundAgentId = null;
@@ -709,7 +802,7 @@ export class StudioEngine {
         agent.waitingReason = null;
         this.resolveApprovalForAgent(agent.id, container);
         // Unbind roster seat so permanent character returns to honest idle/unassigned
-        if (agent.rosterEmployeeId) {
+        if (!isCodex && agent.rosterEmployeeId) {
           const emp = container.roster.find((r) => r.id === agent.rosterEmployeeId);
           if (emp && emp.boundAgentId === agent.id) {
             emp.boundAgentId = null;
@@ -726,11 +819,23 @@ export class StudioEngine {
 
       case 'state.unknown': {
         agent.workState = event.isRunning ? 'processing' : 'unknown';
+        if (isCodex && event.isRunning !== undefined) {
+          agent.isLive = event.isRunning;
+          agent.waitingReason = null;
+        }
         break;
       }
     }
 
-    if (agent.isLive && !agent.rosterEmployeeId) {
+    if (isCodex) {
+      if (agent.workState === 'completed' || agent.workState === 'offline' ||
+          (agent.workState === 'error' && !agent.isLive)) {
+        this.codexEnded.add(agent);
+        this.codexPendingTools.delete(agent);
+      }
+      if (agent.isLive) this.bindCodexAgent(agent, container);
+      else if (this.releaseRosterSeat(agent, container)) this.fillCodexSeats(container);
+    } else if (agent.isLive && !agent.rosterEmployeeId) {
       const inferred = inferDepartmentFromContext({
         roleHint: event.roleHint ?? agent.roleTitle,
         typeNameHint: event.typeNameHint,
@@ -744,7 +849,7 @@ export class StudioEngine {
 
     agent.stateLabel = WORK_STATE_LABELS[agent.workState];
 
-    if (timelineSummary) {
+    if (timelineSummary && !event.replay) {
       const entry: TimelineEntry = {
         id: `tl-${event.id}`,
         timestamp: event.timestamp,
@@ -823,8 +928,99 @@ export class StudioEngine {
       source: event.source,
     };
 
-    this.bindRosterIfUnbound(agent, inferred.role, container);
+    if (event.source !== 'codex') this.bindRosterIfUnbound(agent, inferred.role, container);
     return agent;
+  }
+
+  private linkCodexChildren(agent: AgentInstance, container: EngineStateContainer): void {
+    const parent = agent.parentId ? container.agents.get(agent.parentId) : undefined;
+    if (parent) agent.rootConversationId = parent.rootConversationId;
+    for (const child of container.agents.values()) {
+      if (child.parentId === agent.id && child !== agent && !agent.childIds.includes(child.id)) {
+        agent.childIds.push(child.id);
+      }
+    }
+    const pending = [...agent.childIds];
+    const seen = new Set([agent.id]);
+    for (const id of pending) {
+      const child = container.agents.get(id);
+      if (!child || seen.has(id)) continue;
+      seen.add(id);
+      child.projectId ??= agent.projectId;
+      child.rootConversationId = agent.rootConversationId;
+      pending.push(...child.childIds);
+    }
+  }
+
+  private codexAssignment(agent: AgentInstance) {
+    return inferDepartmentFromContext({
+      ...this.codexHints.get(agent),
+      isRoot: !agent.parentId && agent.rootConversationId === agent.conversationId,
+      isCodex: true,
+    });
+  }
+
+  private updateCodexRole(agent: AgentInstance, event: StudioEvent, container: EngineStateContainer): void {
+    const hints = this.codexHints.get(agent) ?? {};
+    if (event.roleHint?.trim()) hints.roleHint = redactText(event.roleHint.trim(), 80);
+    if (event.typeNameHint?.trim()) hints.typeNameHint = redactText(event.typeNameHint.trim(), 80);
+    this.codexHints.set(agent, hints);
+    const assignment = this.codexAssignment(agent);
+    const previousRole = agent.roleTitle;
+    agent.roleTitle = assignment.role === 'general_manager'
+      ? '总经理 / 总指挥'
+      : hints.roleHint ?? ROLE_LABELS[assignment.role];
+    if (agent.department !== assignment.department) {
+      const released = this.releaseRosterSeat(agent, container);
+      this.codexEstablishedName.delete(agent);
+      agent.department = assignment.department;
+      if (released) this.fillCodexSeats(container);
+    }
+    if (!agent.rosterEmployeeId && (!this.codexEstablishedName.has(agent) || previousRole !== agent.roleTitle)) {
+      this.nameUnboundCodexAgent(agent, this.codexRosterChoices(agent, container)[0]);
+    }
+  }
+
+  private codexRosterChoices(agent: AgentInstance, container: EngineStateContainer): RosterEmployee[] {
+    const { role } = this.codexAssignment(agent);
+    const matches = container.roster.filter((employee) => employee.role === role);
+    if (role === 'developer' && /\b(?:backend|algorithm)\b/i.test(this.codexHints.get(agent)?.typeNameHint ?? '')) {
+      const backend = matches.find((employee) => employee.id === 'emp-dev-2');
+      if (backend) return [backend, ...matches.filter((employee) => employee !== backend)];
+    }
+    return matches;
+  }
+
+  private bindCodexAgent(agent: AgentInstance, container: EngineStateContainer): void {
+    if (!agent.isLive || agent.rosterEmployeeId) return;
+    const choices = this.codexRosterChoices(agent, container);
+    const employee = choices.find((candidate) => !candidate.boundAgentId);
+    if (!employee) {
+      this.nameUnboundCodexAgent(agent, choices[0]);
+      return;
+    }
+    employee.boundAgentId = agent.id;
+    agent.rosterEmployeeId = employee.id;
+    agent.displayName = employee.name;
+    this.codexEstablishedName.add(agent);
+  }
+
+  private nameUnboundCodexAgent(agent: AgentInstance, employee?: RosterEmployee): void {
+    agent.displayName = `${employee?.name ?? agent.roleTitle} · ${agent.id.slice(-4)}`;
+  }
+
+  private releaseRosterSeat(agent: AgentInstance, container: EngineStateContainer): boolean {
+    if (!agent.rosterEmployeeId) return false;
+    const employee = container.roster.find((candidate) => candidate.id === agent.rosterEmployeeId);
+    if (employee?.boundAgentId === agent.id) employee.boundAgentId = null;
+    agent.rosterEmployeeId = null;
+    return true;
+  }
+
+  private fillCodexSeats(container: EngineStateContainer): void {
+    for (const agent of container.agents.values()) {
+      if (agent.source === 'codex') this.bindCodexAgent(agent, container);
+    }
   }
 
   private bindRosterIfUnbound(agent: AgentInstance, preferredRole: JobRole, container: EngineStateContainer): void {
@@ -878,7 +1074,7 @@ export class StudioEngine {
       questionSummary: redactText(questionSummary, 200),
       createdAt,
       resolved: false,
-      note: '请在 Antigravity 原生授权弹窗中确认（工作室绝不绕过安全审批机制）。',
+      note: agent.source === 'codex' ? '请在 Codex 中确认。' : '请在 Antigravity 原生授权弹窗中确认（工作室绝不绕过安全审批机制）。',
     });
     if (container.approvals.length > 50) container.approvals.length = 50;
   }
@@ -938,14 +1134,17 @@ export class StudioEngine {
       agent.currentTaskSummary = redactText(opts.summary, 120);
     }
     if (opts.isRunning) {
-      if (!agent.rosterEmployeeId) {
+      if (agent.source === 'codex') {
+        this.bindCodexAgent(agent, this.live);
+      } else if (!agent.rosterEmployeeId) {
         const inferred = inferDepartmentFromContext({
           roleHint: agent.roleTitle,
           isRoot: !agent.parentId,
         });
         this.bindRosterIfUnbound(agent, inferred.role, this.live);
       }
-      if (agent.workState === 'idle' || agent.workState === 'completed') {
+      if (agent.workState === 'idle' || agent.workState === 'completed' ||
+          (agent.source === 'codex' && ['offline', 'error', 'unknown'].includes(agent.workState))) {
         agent.workState = 'processing';
         agent.stateLabel = WORK_STATE_LABELS.processing;
       }
@@ -961,6 +1160,10 @@ export class StudioEngine {
         agent.rosterEmployeeId = null;
       }
     }
+    if (!opts.isRunning && agent.source === 'codex') {
+      this.releaseRosterSeat(agent, this.live);
+      this.fillCodexSeats(this.live);
+    }
     if (changed || prevBound !== agent.rosterEmployeeId) this.scheduleNotify();
   }
 
@@ -970,32 +1173,28 @@ export class StudioEngine {
     for (const agent of this.live.agents.values()) {
       const age = now - new Date(agent.updatedAt).getTime();
       if (agent.isLive) {
-        if (age > staleWindowMs && agent.workState !== 'awaiting_approval') {
+        if (age > staleWindowMs && (agent.source === 'codex' || agent.workState !== 'awaiting_approval')) {
           agent.isLive = false;
-          if (agent.workState !== 'completed' && agent.workState !== 'error') {
+          if (agent.source === 'codex') {
+            agent.workState = 'unknown';
+            agent.stateLabel = WORK_STATE_LABELS.unknown;
+            agent.waitingReason = null;
+          } else if (agent.workState !== 'completed' && agent.workState !== 'error') {
             agent.workState = 'idle';
             agent.stateLabel = WORK_STATE_LABELS.idle;
           }
-          if (agent.rosterEmployeeId) {
-            const emp = this.live.roster.find((r) => r.id === agent.rosterEmployeeId);
-            if (emp && emp.boundAgentId === agent.id) {
-              emp.boundAgentId = null;
-            }
-            agent.rosterEmployeeId = null;
-          }
+          this.releaseRosterSeat(agent, this.live);
           changed = true;
         }
       } else if (agent.rosterEmployeeId && age > staleWindowMs) {
         // After recent completion celebration (~staleWindowMs), unbind seat so employee walks back to Break Lounge
-        const emp = this.live.roster.find((r) => r.id === agent.rosterEmployeeId);
-        if (emp && emp.boundAgentId === agent.id) {
-          emp.boundAgentId = null;
-        }
-        agent.rosterEmployeeId = null;
-        changed = true;
+        changed = this.releaseRosterSeat(agent, this.live) || changed;
       }
     }
-    if (changed) this.scheduleNotify();
+    if (changed) {
+      if (this.codexHost) this.fillCodexSeats(this.live);
+      this.scheduleNotify();
+    }
   }
 
   getSnapshot(requestedMode?: 'live' | 'demo'): StudioSnapshot {
@@ -1006,11 +1205,23 @@ export class StudioEngine {
     );
 
     const activeProjectId = container.activeProjectId;
-    const filteredAgents = activeProjectId
-      ? allAgents.filter((a) => !a.projectId || a.projectId === activeProjectId || a.isLive)
-      : allAgents;
-
-    const metrics = this.computeMetrics(activeProjectId, filteredAgents, container.tasks, container.approvals);
+    const scopeCodexWorkspace = this.codexHost && mode === 'live' && activeProjectId !== null;
+    const scopedToWorkspace = (item: { projectId: string | null }) =>
+      !scopeCodexWorkspace || (item.projectId ?? 'proj-default') === activeProjectId;
+    const filteredAgents = scopeCodexWorkspace
+      ? allAgents.filter(scopedToWorkspace)
+      : activeProjectId
+        ? allAgents.filter((agent) => !agent.projectId || agent.projectId === activeProjectId || agent.isLive)
+        : allAgents;
+    const tasks = container.tasks.filter(scopedToWorkspace);
+    const approvals = container.approvals.filter(scopedToWorkspace);
+    const visibleAgentIds = new Set(filteredAgents.slice(0, 50).map((agent) => agent.id));
+    const roster = scopeCodexWorkspace ? container.roster.map((employee) =>
+      employee.boundAgentId && !visibleAgentIds.has(employee.boundAgentId)
+        ? { ...employee, boundAgentId: null, bindingHidden: true }
+        : employee,
+    ) : container.roster;
+    const metrics = this.computeMetrics(activeProjectId, filteredAgents, tasks, approvals);
 
     return {
       mode,
@@ -1018,11 +1229,11 @@ export class StudioEngine {
       generatedAt: new Date().toISOString(),
       activeProjectId,
       projects: container.projects,
-      roster: container.roster,
+      roster,
       agents: filteredAgents.slice(0, 50),
-      tasks: container.tasks,
-      approvals: container.approvals,
-      timeline: container.timeline.slice(-120).reverse(),
+      tasks,
+      approvals,
+      timeline: container.timeline.filter(scopedToWorkspace).slice(-120).reverse(),
       achievements: computeAchievements(container.roster, allAgents, container.projects.filter((p) => !p.archived).length),
       metrics,
       settings: this.settings,
@@ -1068,9 +1279,10 @@ export class StudioEngine {
     const failedTasksCount =
       scopedTasks.filter((t) => t.status === 'failed').length +
       agents.filter((a) => a.workState === 'error').length;
-    const attentionRequiredCount =
-      approvals.filter((a) => !a.resolved).length +
-      agents.filter((a) => a.workState === 'awaiting_approval' || a.workState === 'error').length;
+    const attentionRequiredCount = new Set([
+      ...approvals.filter(a => !a.resolved).map(a => a.agentId),
+      ...agents.filter(a => a.isLive && (a.workState === 'awaiting_approval' || a.workState === 'error')).map(a => a.id),
+    ]).size;
 
     return {
       projectId,

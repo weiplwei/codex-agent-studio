@@ -9,3 +9,5 @@ data/
 *.log
 .DS_Store
 Thumbs.db
+# Personal reaction art is loaded from the local sticker directory.
+/packages/web/public/lounge/

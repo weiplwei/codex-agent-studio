@@ -5,6 +5,7 @@ import { StudioEventBus } from './core/event-bus.js';
 import { StudioEngine } from './core/studio-engine.js';
 import { HostLivenessGuard, parseLoopbackAddress } from './core/host-liveness.js';
 import { TranscriptAdapter } from './adapters/transcript-adapter.js';
+import { CodexAdapter } from './adapters/codex-adapter.js';
 import { ConversationApiAdapter } from './adapters/conversation-api-adapter.js';
 import { DemoAdapter } from './adapters/demo-adapter.js';
 import { startStudioHttpWsServer } from './api/http-ws-server.js';
@@ -31,8 +32,15 @@ export async function bootStudioServer(
     ...config.uiDefaults,
   };
 
-  const conversationApi = new ConversationApiAdapter(processEnv ?? process.env);
-  const transcriptAdapter = new TranscriptAdapter({
+  const codex = config.edition === 'codex';
+  const conversationApi = new ConversationApiAdapter(codex ? {} : processEnv ?? process.env);
+  const transcriptAdapter = codex ? new CodexAdapter({
+    sessionsDir: config.codexSessionsDir,
+    bus,
+    recentLimit: config.recentConversationsLimit,
+    pollIntervalMs: config.pollIntervalMs,
+    onStatus: status => engine.updateCapabilities({ transcriptWatcher: status }),
+  }) : new TranscriptAdapter({
     brainDir: config.antigravityBrainDir,
     bus,
     recentLimit: config.recentConversationsLimit,
@@ -43,7 +51,16 @@ export async function bootStudioServer(
   const txStatus = transcriptAdapter.isAvailable();
   const convStatus = conversationApi.getStatus();
 
-  const capabilities: StudioCapabilities = {
+  const capabilities: StudioCapabilities = codex ? {
+    transcriptWatcher: txStatus,
+    hookIngest: { available: false, reason: '直接读取本地日志，无需安装钩子' },
+    conversationApi: { available: false, reason: '本地只读模式' },
+    taskDispatch: { available: false, reason: '可在本地保存任务，复制提示词到 Codex 开始执行。' },
+    taskCancel: { available: false, reason: '请在 Codex 中中止运行中的任务。' },
+    approvalAction: { available: false, reason: '请在 Codex 中处理提问与授权。' },
+    gitInspection: { available: true, reason: '按需查看项目的 Git 状态' },
+    mcpApp: { available: false, reason: '浏览器工作室，仅本机可访问' },
+  } : {
     transcriptWatcher: txStatus,
     hookIngest: {
       available: true,
@@ -75,6 +92,7 @@ export async function bootStudioServer(
   };
 
   const engine = new StudioEngine({
+    host: codex ? 'codex' : undefined,
     store,
     defaultSettings,
     defaultRouting: config.modelRouting,
@@ -86,11 +104,9 @@ export async function bootStudioServer(
     engine.applyEvent(event);
   });
 
-  transcriptAdapter.start();
   const demoAdapter = new DemoAdapter(engine);
 
-  // Periodic stale sweep + optional ConversationService liveness sync
-  const syncTimer = setInterval(async () => {
+  const sync = async () => {
     engine.sweepStaleAgents(config.staleActiveWindowMs);
     if (conversationApi.getStatus().available) {
       try {
@@ -107,9 +123,10 @@ export async function bootStudioServer(
         // Transient LS failure shouldn't crash studio
       }
     }
-  }, 4000);
+  };
 
   const serverHandle = await startStudioHttpWsServer({
+    edition: config.edition,
     host: config.host,
     port: config.port,
     webDistDir: config.webDistDir,
@@ -127,6 +144,7 @@ export async function bootStudioServer(
     if (!Number.isInteger(ep) || ep <= 0 || ep === serverHandle.port) continue;
     try {
       const h = await startStudioHttpWsServer({
+        edition: config.edition,
         host: config.host,
         port: ep,
         webDistDir: config.webDistDir,
@@ -144,10 +162,13 @@ export async function bootStudioServer(
     }
   }
 
+  await transcriptAdapter.start();
+  engine.sweepStaleAgents(config.staleActiveWindowMs);
+  const syncTimer = setInterval(sync, 4000);
   const shutdown = async () => {
     clearInterval(syncTimer);
     demoAdapter.stop();
-    transcriptAdapter.stop();
+    await transcriptAdapter.stop();
     await Promise.all([serverHandle.close(), ...extraHandles.map((h) => h.close())]);
   };
 

@@ -1,4 +1,5 @@
-import type { AgentWorkState, CrossPetCharacterId } from '@studio/shared';
+import { studioUrl } from './studio-url.js';
+import type { AgentWorkState, CrossPetCharacterId, DepartmentId } from '@studio/shared';
 
 export interface CrossPetOutfitOption {
   id: CrossPetCharacterId;
@@ -97,6 +98,7 @@ export function getOutfitsForCrossPet(characterId?: CrossPetCharacterId): CrossP
 }
 
 export type CrossPetPose =
+  | 'hum' | 'drink' | 'surprised' | 'forgiven' | 'dizzy' | 'stretch' | 'yawn' | 'annoyed'
   | 'idle'
   | 'idle-blink'
   | 'idle-2'
@@ -115,28 +117,20 @@ export type CrossPetPose =
   | 'sleeping-2'
   | 'bye';
 
-export function resolveCrossPetBaseUrl(): string {
-  if (typeof window === 'undefined') return '';
-  const proto = window.location.protocol;
-  const host = window.location.hostname;
-  const boot = (window as unknown as { __STUDIO_BOOT__?: { isSidecar?: boolean; origin?: string } }).__STUDIO_BOOT__;
-  if (boot?.isSidecar) {
-    if (proto === 'http:' || proto === 'https:' || proto === 'plugin:') {
-      return '';
-    }
-    return boot.origin || 'http://127.0.0.1:4318';
-  }
-  if ((proto === 'http:' || proto === 'https:') && (host === '127.0.0.1' || host === 'localhost')) {
-    return '';
-  }
-  return boot?.origin || 'http://127.0.0.1:4318';
+const departmentAppearances: Record<DepartmentId, CrossPetCharacterId> = {
+  hq: 'gpt', boss_office: 'gpt', meeting_room: 'gpt', architecture: 'gemini',
+  engineering: 'claude', research: 'grok', qa: 'qwen', security_review: 'glm',
+  design: 'doubao', docs: 'kimi', devops: 'minimax', lounge: 'doubao',
+};
+
+export function getDepartmentCrossPet(department: DepartmentId): CrossPetCharacterId {
+  return departmentAppearances[department] ?? 'claude';
 }
 
 export function getCrossPetSpriteUrl(characterId: CrossPetCharacterId, pose: CrossPetPose): string {
-  const base = resolveCrossPetBaseUrl();
-  return `${base}/sprites/crosspet/${characterId}/${pose}.webp`;
+  const file = characterId === 'claude' && (pose === 'happy' || pose === 'sleeping') ? pose + '-2' : pose;
+  return studioUrl(`/sprites/crosspet/${characterId}/${file}.webp`);
 }
-
 export function resolveCrossPetPose(
   workState: AgentWorkState,
   isWalking: boolean,
@@ -188,87 +182,16 @@ export function resolveCrossPetPose(
 }
 
 const imageCache = new Map<string, HTMLImageElement>();
-const fallbackStatus = new Map<string, 'loading' | 'ok' | 'missing'>();
-const retriedLoopback = new Set<string>();
-const retriedMcp = new Set<string>();
-
-type McpSpriteLoader = (characterId: string, pose: string) => Promise<string | null>;
-let mcpSpriteLoader: McpSpriteLoader | null = null;
-
-export function clearMissingSpriteCache(): void {
-  for (const [key, status] of fallbackStatus.entries()) {
-    if (status === 'missing') {
-      fallbackStatus.delete(key);
-      imageCache.delete(key);
-      retriedMcp.delete(key);
-    }
-  }
-}
-
-export function registerMcpSpriteLoader(loader: McpSpriteLoader | null): void {
-  mcpSpriteLoader = loader;
-  if (loader) {
-    clearMissingSpriteCache();
-  }
-}
 
 export function getCrossPetImage(characterId: CrossPetCharacterId, pose: CrossPetPose): HTMLImageElement | null {
   if (typeof Image === 'undefined') return null;
   const key = `${characterId}/${pose}`;
-  const status = fallbackStatus.get(key);
-
-  if (status === 'missing') {
-    if (pose !== 'idle') {
-      return getCrossPetImage(characterId, 'idle');
-    }
-    return null;
+  let image = imageCache.get(key);
+  if (!image) {
+    image = new Image();
+    image.src = getCrossPetSpriteUrl(characterId, pose);
+    imageCache.set(key, image);
   }
-
-  let img = imageCache.get(key);
-  if (!img) {
-    img = new Image();
-    fallbackStatus.set(key, 'loading');
-    const primaryUrl = getCrossPetSpriteUrl(characterId, pose);
-    img.onload = () => {
-      fallbackStatus.set(key, 'ok');
-    };
-    img.onerror = () => {
-      if (!retriedLoopback.has(key) && !primaryUrl.startsWith('http://127.0.0.1:4318')) {
-        retriedLoopback.add(key);
-        fallbackStatus.set(key, 'loading');
-        img!.src = `http://127.0.0.1:4318/sprites/crosspet/${characterId}/${pose}.webp`;
-        return;
-      }
-      if (mcpSpriteLoader && !retriedMcp.has(key)) {
-        retriedMcp.add(key);
-        fallbackStatus.set(key, 'loading');
-        mcpSpriteLoader(characterId, pose)
-          .then((dataUrl) => {
-            if (dataUrl) {
-              img!.src = dataUrl;
-            } else {
-              fallbackStatus.set(key, 'missing');
-            }
-          })
-          .catch(() => {
-            fallbackStatus.set(key, 'missing');
-          });
-        return;
-      }
-      fallbackStatus.set(key, 'missing');
-    };
-    img.src = primaryUrl;
-    imageCache.set(key, img);
-  }
-
-  if (img.complete && img.naturalWidth > 0) {
-    return img;
-  }
-  if (pose !== 'idle') {
-    const idleImg = imageCache.get(`${characterId}/idle`);
-    if (idleImg && idleImg.complete && idleImg.naturalWidth > 0) {
-      return idleImg;
-    }
-  }
-  return null;
+  if (image.complete && image.naturalWidth) return image;
+  return pose === 'idle' ? null : getCrossPetImage(characterId, 'idle');
 }

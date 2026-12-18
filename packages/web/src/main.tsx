@@ -39,7 +39,7 @@ class StudioErrorBoundary extends React.Component<
           }}
         >
           <div style={{ fontSize: 32 }}>⚠️</div>
-          <div style={{ fontWeight: 800, fontSize: 16 }}>AI Agent Studio 渲染出错</div>
+          <div style={{ fontWeight: 800, fontSize: 16 }}>Codex 工作室界面加载失败</div>
           <div style={{ fontSize: 12, color: '#9e2a2b', maxWidth: 420, wordBreak: 'break-word' }}>
             {this.state.error.message}
           </div>

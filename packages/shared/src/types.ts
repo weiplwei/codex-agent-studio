@@ -41,7 +41,7 @@ export type AgentWorkState =
   | 'processing'
   | 'unknown';
 
-export type ReasoningTier = 'Low' | 'Medium' | 'High' | 'Extra High' | '未知';
+export type ReasoningTier = 'Low' | 'Medium' | 'High' | 'Extra High' | 'Ultra' | '未知';
 export type ModelTierKey = 'high' | 'balanced' | 'fast';
 
 export type CrossPetCharacterId =
@@ -99,6 +99,8 @@ export interface RosterEmployee {
   appearance: AvatarAppearance;
   isPermanent: boolean;
   boundAgentId: string | null;
+  /** The project-scoped snapshot hides this employee's binding. */
+  bindingHidden?: boolean;
   completedTasksCount: number;
   /** Entertainment-only RPG stats computed from real task completions */
   xp: number;
@@ -160,7 +162,7 @@ export interface AgentInstance {
   runtimeMs: number;
   isLive: boolean;
   isDemo: boolean;
-  source: 'transcript' | 'hook' | 'conversation_api' | 'demo';
+  source: 'codex' | 'transcript' | 'hook' | 'conversation_api' | 'demo';
 }
 
 export interface ProjectRecord {
@@ -253,6 +255,7 @@ export type WeatherMode = 'clear' | 'rain' | 'snow' | 'sakura';
 export type AvatarStyle = 'crosspet' | 'chibi_vector';
 
 export interface StudioSettings {
+  scene?: 'lakeside' | 'classic';
   maxConcurrency: number;
   maxVisibleAgents: number;
   avatarStyle: AvatarStyle;
@@ -354,11 +357,14 @@ export type StudioEventType =
   | 'state.unknown';
 
 export interface StudioEvent {
+  /** Initial scan reconstructs state without recording a second completion. */
+  replay?: boolean;
+  reasoningTier?: ReasoningTier;
   id: string;
   dedupeKey: string;
   type: StudioEventType;
   timestamp: string;
-  source: 'transcript' | 'hook' | 'conversation_api' | 'demo';
+  source: 'codex' | 'transcript' | 'hook' | 'conversation_api' | 'demo';
   isDemo: boolean;
   conversationId: string;
   rootConversationId?: string;

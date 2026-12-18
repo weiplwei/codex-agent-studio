@@ -9,9 +9,9 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       proxy: {
-        '/api': 'http://127.0.0.1:4318',
+        '/api': 'http://127.0.0.1:4319',
         '/ws': {
-          target: 'ws://127.0.0.1:4318',
+          target: 'ws://127.0.0.1:4319',
           ws: true,
         },
       },
@@ -27,7 +27,6 @@ export default defineConfig(({ mode }) => {
             output: {
               manualChunks: {
                 react: ['react', 'react-dom'],
-                extapps: ['@modelcontextprotocol/ext-apps'],
               },
             },
           },

@@ -409,3 +409,40 @@ export function createDefaultRoster(): RosterEmployee[] {
     },
   ];
 }
+
+export function createCodexRoster(roster: RosterEmployee[] = createDefaultRoster()): RosterEmployee[] {
+  const reportsTo = 'GPT (Codex 总指挥)';
+  const commander = roster.find((employee) => employee.id === 'emp-gm');
+  const architect = roster.find((employee) => employee.id === 'emp-arch');
+  if (architect?.reportsTo === reportsTo) return roster;
+
+  const capabilities: Record<string, string> = {
+    'emp-gm': '长上下文统筹、复杂任务拆解与跨部门协调',
+    'emp-arch': '长上下文分析、系统架构推演与多模态技术选型',
+    'emp-dev-1': '跨文件重构、复杂交互与工程问题排查',
+    'emp-dev-2': '后端逻辑、算法实现与并行工程任务',
+    'emp-qa': '自动化测试、边界分析与高频回归验证',
+    'emp-des': '图像生成、多模态视觉分析与创意设计',
+  };
+  return roster.map((employee) => {
+    const identity = employee.id === 'emp-gm' ? architect
+      : employee.id === 'emp-arch' ? commander : undefined;
+    return {
+      ...employee,
+      ...(identity && {
+        name: identity.name,
+        appearance: { ...identity.appearance },
+        personalityTag: identity.personalityTag,
+        xp: identity.xp,
+        level: identity.level,
+        completedTasksCount: identity.completedTasksCount,
+      }),
+      roleTitle: employee.id === 'emp-gm' ? 'Codex 总指挥 · 总经理' : employee.roleTitle,
+      reportsTo: employee.id === 'emp-gm' ? employee.reportsTo : reportsTo,
+      capabilityBasis: capabilities[employee.id] ?? employee.capabilityBasis,
+      responsibilities: employee.id === 'emp-gm'
+        ? '直接向老板汇报，负责需求拆解、子智能体调度与最终验收'
+        : employee.responsibilities,
+    };
+  });
+}

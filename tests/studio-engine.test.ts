@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DEFAULT_MODEL_ROUTING_POLICY, type StudioCapabilities, type StudioSettings } from '@studio/shared';
+import { DEFAULT_MODEL_ROUTING_POLICY, type StudioCapabilities, type StudioEvent, type StudioSettings } from '@studio/shared';
 import { JsonStore } from '../packages/server/src/storage/json-store.js';
 import { StudioEventBus } from '../packages/server/src/core/event-bus.js';
 import { StudioEngine } from '../packages/server/src/core/studio-engine.js';
@@ -13,6 +13,170 @@ afterEach(() => {
   for (const d of tempDirs.splice(0)) {
     fs.rmSync(d, { recursive: true, force: true });
   }
+});
+
+describe('Codex StudioEngine', () => {
+  function openStudio(dataDir: string) {
+    return new StudioEngine({
+      store: new JsonStore(dataDir),
+      defaultSettings: DEFAULT_SETTINGS,
+      defaultRouting: DEFAULT_MODEL_ROUTING_POLICY,
+      capabilities: DUMMY_CAPS,
+      host: 'codex',
+    });
+  }
+
+  function tempStudioDir() {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-codex-'));
+    tempDirs.push(dataDir);
+    return dataDir;
+  }
+
+  function publishTo(engine: StudioEngine) {
+    let sequence = 0;
+    return (type: StudioEvent['type'], conversationId: string, fields: Partial<StudioEvent> = {}) => {
+      const id = `ev-${++sequence}`;
+      engine.applyEvent({
+        id,
+        dedupeKey: id,
+        type,
+        conversationId,
+        source: 'codex',
+        timestamp: new Date().toISOString(),
+        isDemo: false,
+        ...fields,
+      });
+    };
+  }
+
+  it('matches real roles and promotes a concurrent specialist without borrowing other seats', () => {
+    const engine = openStudio(tempStudioDir());
+    const publish = publishTo(engine);
+    const root = 'root-thread';
+    const child = { parentConversationId: root };
+    publish('agent.spawned', 'architect-1', { ...child, roleHint: 'architect' });
+    publish('agent.spawned', 'architect-2', { ...child, roleHint: 'architect' });
+    publish('agent.spawned', 'quick-1', { ...child, roleHint: 'quick-worker', typeNameHint: 'design' });
+    publish('agent.spawned', 'developer-1', { ...child, roleHint: 'developer', typeNameHint: 'backend' });
+    publish('task.assigned', root, { roleHint: 'architect', workspacePath: path.join(os.tmpdir(), 'workspace-a') });
+    publish('task.assigned', 'another-root', { workspacePath: path.join(os.tmpdir(), 'workspace-b') });
+
+    const getAgent = (id: string) => engine.getSnapshot().agents.find((agent) => agent.id === id);
+    const getEmployee = (id: string) => engine.getSnapshot().roster.find((employee) => employee.id === id);
+    expect(engine.getSnapshot().activeProjectId).toBeNull();
+    expect(getEmployee('emp-gm')?.appearance.crosspetId).toBe('gpt');
+    expect(getEmployee('emp-arch')?.appearance.crosspetId).toBe('gemini');
+    expect(getAgent(root)).toMatchObject({ displayName: 'GPT', department: 'hq' });
+    expect(getAgent(root)?.childIds).toEqual(['architect-1', 'architect-2', 'quick-1', 'developer-1']);
+    expect(getAgent('architect-1')).toMatchObject({
+      displayName: 'Gemini',
+      roleTitle: 'architect',
+      rootConversationId: root,
+      projectId: getAgent(root)?.projectId,
+    });
+    expect(getAgent('architect-2')).toMatchObject({ department: 'architecture', rosterEmployeeId: null });
+    expect(getAgent('architect-2')?.displayName).toBe('Gemini · ct-2');
+    expect(getAgent('another-root')).toMatchObject({ department: 'hq', rosterEmployeeId: null });
+    expect(getAgent('quick-1')).toMatchObject({ displayName: '豆包', roleTitle: 'quick-worker' });
+    expect(getAgent('developer-1')).toMatchObject({ displayName: 'DeepSeek', roleTitle: 'developer' });
+
+    publish('task.completed', 'architect-1');
+    publish('task.completed', 'architect-1');
+    publish('agent.cancelled', root);
+    expect(getEmployee('emp-arch')).toMatchObject({ boundAgentId: 'architect-2', completedTasksCount: 1, xp: 35 });
+    expect(getEmployee('emp-gm')).toMatchObject({ boundAgentId: 'another-root', completedTasksCount: 0 });
+    expect(getAgent(root)?.rosterEmployeeId).toBeNull();
+    expect(engine.getSnapshot().celebrationTrigger).toBe(1);
+
+    engine.switchProject(getAgent(root)?.projectId ?? null);
+    expect(getAgent('another-root')).toBeUndefined();
+    expect(getEmployee('emp-gm')).toMatchObject({ boundAgentId: null, bindingHidden: true });
+    expect(getEmployee('emp-arch')).toMatchObject({ boundAgentId: 'architect-2' });
+    expect(getEmployee('emp-arch')).not.toHaveProperty('bindingHidden');
+    engine.switchProject(null);
+    expect(getEmployee('emp-gm')).toMatchObject({ boundAgentId: 'another-root' });
+    expect(getEmployee('emp-gm')).not.toHaveProperty('bindingHidden');
+    engine.sweepStaleAgents(-1);
+    expect(getEmployee('emp-arch')?.boundAgentId).toBeNull();
+    publish('state.unknown', 'architect-2', { isRunning: true });
+    expect(getAgent('architect-2')).toMatchObject({ displayName: 'Gemini', workState: 'processing' });
+  });
+
+  it.each(['task.failed', 'task.completed', 'agent.cancelled'] as const)(
+    'recovers a timed-out command after replay, then ignores output after %s',
+    (endType) => {
+      const engine = openStudio(tempStudioDir());
+      const publish = publishTo(engine);
+      const getRoot = () => engine.getSnapshot().agents[0];
+      publish('task.assigned', 'root', { replay: true });
+      publish('tool.started', 'root', { toolName: 'exec_command', toolCallId: 'long-call', replay: true });
+      engine.sweepStaleAgents(-1);
+      expect(getRoot()).toMatchObject({ isLive: false, workState: 'unknown', rosterEmployeeId: null });
+      expect(engine.getSnapshot().roster[0].boundAgentId).toBeNull();
+      publish('tool.completed', 'root', { toolCallId: 'unmatched' });
+      expect(getRoot().isLive).toBe(false);
+      publish('tool.completed', 'root', { toolCallId: 'long-call' });
+      expect(getRoot()).toMatchObject({ isLive: true, workState: 'processing', rosterEmployeeId: 'emp-gm' });
+
+      publish('tool.started', 'root', { toolName: 'exec_command', toolCallId: 'ending-call' });
+      publish(endType, 'root');
+      const endState = getRoot().workState;
+      publish('tool.completed', 'root', { toolCallId: 'ending-call' });
+      expect(getRoot()).toMatchObject({ isLive: false, workState: endState, rosterEmployeeId: null, displayName: 'GPT' });
+      expect(engine.getSnapshot().timeline.find((entry) => entry.type === endType)?.agentName).toBe('GPT');
+      expect(engine.getSnapshot().roster[0].completedTasksCount).toBe(endType === 'task.completed' ? 1 : 0);
+
+      publish('task.assigned', 'root');
+      engine.sweepStaleAgents(-1);
+      publish('tool.completed', 'root', { toolCallId: 'ending-call' });
+      expect(getRoot()).toMatchObject({ isLive: false, workState: 'unknown' });
+      publish('tool.started', 'root', { toolName: 'exec_command', toolCallId: 'next-call' });
+      publish('task.completed', 'root');
+      expect(getRoot()).toMatchObject({ isLive: false, workState: 'completed', rosterEmployeeId: null });
+      expect(engine.getSnapshot().roster[0].completedTasksCount).toBe(endType === 'task.completed' ? 2 : 1);
+    },
+  );
+
+  it('replays the latest turn without recording history or granting completion credit again', () => {
+    const dataDir = tempStudioDir();
+    const initial = openStudio(dataDir);
+    const initialPublish = publishTo(initial);
+    initialPublish('task.assigned', 'root');
+    initialPublish('task.completed', 'root');
+    const historyBefore = fs.readFileSync(path.join(dataDir, 'history.jsonl'), 'utf8');
+
+    const restored = openStudio(dataDir);
+    const publish = publishTo(restored);
+    publish('task.assigned', 'root', { replay: true });
+    publish('tool.started', 'root', { toolName: 'exec_command', toolCallId: 'old-call', replay: true });
+    publish('task.completed', 'root', { replay: true });
+    publish('tool.completed', 'root', { toolCallId: 'old-call' });
+    expect(restored.getSnapshot().agents[0]).toMatchObject({ isLive: false, workState: 'completed' });
+    expect(restored.getSnapshot().celebrationTrigger).toBe(0);
+    expect(restored.getSnapshot().roster[0]).toMatchObject({ boundAgentId: null, completedTasksCount: 1, xp: 35 });
+    expect(fs.readFileSync(path.join(dataDir, 'history.jsonl'), 'utf8')).toBe(historyBefore);
+
+    publish('task.assigned', 'root');
+    publish('usage.updated', 'root', {
+      modelRaw: 'gpt-test',
+      reasoningTier: 'High',
+      tokenUsage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 },
+    });
+    publish('usage.updated', 'root', {
+      modelRaw: 'gpt-test',
+      tokenUsage: { inputTokens: 20, outputTokens: 5, totalTokens: 25 },
+    });
+    publish('tool.started', 'root', { toolName: 'exec_command', toolArgsSummary: '运行测试', toolCallId: 'exec' });
+    expect(restored.getSnapshot().agents[0]).toMatchObject({
+      workState: 'testing',
+      reasoningTier: 'High',
+      tokenUsage: { inputTokens: 20, outputTokens: 5, totalTokens: 25 },
+    });
+    publish('tool.completed', 'root', { toolName: 'exec_command', toolCallId: 'exec' });
+    expect(restored.getSnapshot().agents[0]).toMatchObject({ workState: 'processing', isLive: true });
+    publish('task.completed', 'root');
+    expect(restored.getSnapshot().roster[0]).toMatchObject({ boundAgentId: null, completedTasksCount: 2, xp: 70 });
+  });
 });
 
 const DEFAULT_SETTINGS: StudioSettings = {

@@ -11,12 +11,22 @@ import { ProjectMonitorDrawer } from './components/ProjectMonitorDrawer.js';
 import { CustomizeModal } from './components/CustomizeModal.js';
 
 export const App: React.FC = () => {
-  const { snapshot, connected, error, mcpState, refresh, apiCall } = useStudioConnection();
+  const { snapshot, transport, error, apiCall } = useStudioConnection();
   const [selected, setSelected] = useState<SelectedEntity | null>(null);
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
   const [resetCameraSeq, setResetCameraSeq] = useState(0);
-  const [showLegend, setShowLegend] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    function dismiss(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setSelected(null);
+        setActiveModal(null);
+      }
+    }
+    document.addEventListener('keydown', dismiss);
+    return () => document.removeEventListener('keydown', dismiss);
+  }, []);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -34,10 +44,25 @@ export const App: React.FC = () => {
     }
   }, [snapshot?.settings.muted]);
 
+  const handleAction = async (action: () => Promise<unknown>, fallback: string) => {
+    try {
+      await action();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : fallback);
+    }
+  };
+
+  const switchProject = async (projectId: string | null) => {
+    if (snapshot?.isDemo) return;
+    await handleAction(async () => {
+      await apiCall('/api/projects/switch', { method: 'POST', body: JSON.stringify({ projectId }) });
+      setSelected(null);
+    }, '项目切换失败');
+  };
+
   const handleUpdateSettings = async (patch: Partial<StudioSettings>) => {
     try {
       await apiCall('/api/settings', { method: 'POST', body: JSON.stringify(patch) });
-      await refresh();
     } catch (err) {
       showToast(err instanceof Error ? err.message : '更新设置失败');
     }
@@ -53,10 +78,11 @@ export const App: React.FC = () => {
         method: 'POST',
         body: JSON.stringify(patch),
       });
-      await refresh();
       showToast(successMsg);
+      return true;
     } catch (err) {
       showToast(err instanceof Error ? err.message : '员工换装或档案更新失败');
+      return false;
     }
   };
 
@@ -64,9 +90,9 @@ export const App: React.FC = () => {
     return (
       <div className="studio-viewport" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 12 }}>
         <div style={{ fontSize: 40 }}>🏡</div>
-        <div style={{ fontWeight: 800, fontSize: 18 }}>正在启动 AI Agent Studio · 反重力版…</div>
+        <div style={{ fontWeight: 800, fontSize: 18 }}>正在连接 Codex 工作室…</div>
         <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-          {error ? `等待本地服务连接 (${error})` : '正在同步 Antigravity 真实会话状态'}
+          {error ? `等待本地服务连接 (${error})` : '正在读取本地工作室状态'}
         </div>
       </div>
     );
@@ -75,6 +101,7 @@ export const App: React.FC = () => {
   return (
     <main className="studio-viewport">
       <StudioCanvas
+        onOpenWardrobe={() => { setSelected(null); setActiveModal('customize'); }}
         snapshot={snapshot}
         selected={selected}
         onSelect={setSelected}
@@ -83,58 +110,35 @@ export const App: React.FC = () => {
 
       <TopHud
         snapshot={snapshot}
-        connected={connected}
-        onSwitchProject={async (projectId) => {
-          await apiCall('/api/projects/switch', { method: 'POST', body: JSON.stringify({ projectId }) });
-        }}
-        onToggleMode={async (mode) => {
+        connected={transport !== 'offline'}
+        transport={transport}
+        onSwitchProject={switchProject}
+        onToggleMode={(mode) => handleAction(async () => {
           await apiCall('/api/mode', { method: 'POST', body: JSON.stringify({ mode }) });
           setSelected(null);
-          showToast(mode === 'demo' ? '已进入演示模式（完全隔离，不影响真实数据）' : '已切换回真实运行模式');
-        }}
+          showToast(mode === 'demo' ? '已进入独立的演示空间' : '已返回 Codex 会话监控');
+        }, '模式切换失败')}
         onUpdateSettings={handleUpdateSettings}
       />
-
-      {showLegend && (
-        <div className="legend-chip">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <span><strong>操作提示：</strong>拖拽平移 · 滚轮缩放 · 点击小人</span>
-            <button
-              type="button"
-              aria-label="关闭操作提示"
-              onClick={() => setShowLegend(false)}
-              style={{
-                border: 'none',
-                background: 'transparent',
-                color: 'var(--ink-muted)',
-                cursor: 'pointer',
-                fontSize: 12,
-                padding: '0 2px',
-                lineHeight: 1,
-              }}
-            >
-              ✕
-            </button>
-          </div>
-          <div style={{ marginTop: 3 }}>
-            <span style={{ color: '#2F6653', fontWeight: 700 }}>● 绿圈</span>=真实运行 · <span style={{ color: '#B87314', fontWeight: 700 }}>● 琥珀圈</span>=演示运行 · 无圈=休息待命
-          </div>
-        </div>
-      )}
 
       <BottomDock
         activeModal={activeModal}
         attentionCount={snapshot.metrics.attentionRequiredCount}
         isDemo={snapshot.isDemo}
-        onOpenModal={setActiveModal}
-        onResetCamera={() => setResetCameraSeq((n) => n + 1)}
-        onTriggerDemo={async (kind) => {
-          await apiCall('/api/demo/trigger', { method: 'POST', body: JSON.stringify({ kind }) });
+        onOpenModal={(modal) => {
+          setSelected(null);
+          setActiveModal(modal);
         }}
+        onResetCamera={() => setResetCameraSeq((n) => n + 1)}
+        onTriggerDemo={(kind) => handleAction(
+          () => apiCall('/api/demo/trigger', { method: 'POST', body: JSON.stringify({ kind }) }),
+          '演示事件触发失败',
+        )}
       />
 
       {selected && (
         <EmployeeDrawer
+          key={selected.rosterId ?? selected.agentId}
           selected={selected}
           snapshot={snapshot}
           onClose={() => setSelected(null)}
@@ -149,25 +153,15 @@ export const App: React.FC = () => {
       {activeModal === 'boss' && (
         <BossOfficeModal
           snapshot={snapshot}
-          mcpState={mcpState}
           onClose={() => setActiveModal(null)}
           onCreateTask={async (payload) => {
-            await apiCall('/api/tasks', { method: 'POST', body: JSON.stringify(payload) });
-          }}
-          onDispatchTask={async (taskId) => {
-            try {
-              await apiCall(`/api/tasks/${encodeURIComponent(taskId)}/dispatch`, { method: 'POST' });
-              showToast('已创建真实 Antigravity 会话并开始执行');
-            } catch (err) {
-              showToast(err instanceof Error ? err.message : '派发失败');
-            }
+            await apiCall('/api/tasks', {
+              method: 'POST',
+              body: JSON.stringify({ ...payload, projectId: snapshot.activeProjectId ?? undefined }),
+            });
           }}
           onDeleteTask={async (taskId) => {
             await apiCall(`/api/tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE' });
-          }}
-          onUpdateSettings={handleUpdateSettings}
-          onUpdateRouting={async (policy) => {
-            await apiCall('/api/model-routing', { method: 'PUT', body: JSON.stringify(policy) });
           }}
           onToast={showToast}
         />
@@ -176,13 +170,18 @@ export const App: React.FC = () => {
       {activeModal === 'monitor' && (
         <ProjectMonitorDrawer
           snapshot={snapshot}
+          connection={transport}
+          onSelectAgent={(agentId) => {
+            const agent = snapshot.agents.find((item) => item.id === agentId);
+            if (!agent) return;
+            setActiveModal(null);
+            setSelected({ rosterId: agent.rosterEmployeeId, agentId });
+          }}
           onClose={() => setActiveModal(null)}
           onCreateProject={async (payload) => {
             await apiCall('/api/projects', { method: 'POST', body: JSON.stringify(payload) });
           }}
-          onSwitchProject={async (projectId) => {
-            await apiCall('/api/projects/switch', { method: 'POST', body: JSON.stringify({ projectId }) });
-          }}
+          onSwitchProject={switchProject}
           onArchiveProject={async (id, archived) => {
             await apiCall(`/api/projects/${encodeURIComponent(id)}/archive`, {
               method: 'POST',
@@ -199,8 +198,13 @@ export const App: React.FC = () => {
           snapshot={snapshot}
           onClose={() => setActiveModal(null)}
           onUpdateSettings={handleUpdateSettings}
-          onCustomizeRoster={(id, patch) => handleCustomizeRoster(id, patch, '员工服饰已更新')}
-          onSelectEmployee={(rosterId, boundAgentId) => setSelected({ rosterId, agentId: boundAgentId })}
+          onCustomizeRoster={async (id, patch) => {
+            await handleCustomizeRoster(id, patch, '员工服饰已更新');
+          }}
+          onSelectEmployee={(rosterId, boundAgentId) => {
+            setActiveModal(null);
+            setSelected({ rosterId, agentId: boundAgentId });
+          }}
         />
       )}
 

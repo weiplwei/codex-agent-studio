@@ -82,6 +82,7 @@ async function ensureEmbeddedServerStarted(): Promise<void> {
     const url = new URL(STUDIO_HTTP_URL);
     const port = Number(url.port) || 4318;
     embeddedServer = await bootStudioServer({
+      edition: 'antigravity',
       host: url.hostname || '127.0.0.1',
       port,
       hostBound: true,

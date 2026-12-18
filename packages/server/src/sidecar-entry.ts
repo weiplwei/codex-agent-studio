@@ -16,6 +16,7 @@ async function main(): Promise<void> {
   const webDistDir = process.env.STUDIO_WEB_DIST_DIR || path.resolve(import.meta.dirname, '..', '..', 'web');
 
   const booted = await bootStudioServer({
+    edition: 'antigravity',
     host: '127.0.0.1',
     port,
     extraPorts: port !== 4318 ? [4318] : [],

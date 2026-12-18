@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import type { AgentInstance, AgentWorkState, AvatarAppearance, CrossPetCharacterId, DepartmentId, RosterEmployee, StudioSnapshot } from '@studio/shared';
+import type { AgentInstance, AgentWorkState, AvatarAppearance, DepartmentId, RosterEmployee, StudioSnapshot } from '@studio/shared';
 import {
   FURNITURE,
   SEAT_ANCHORS,
@@ -27,6 +27,9 @@ import {
   type ConfettiPiece,
   type WeatherParticle,
 } from './atmosphere.js';
+import { getDepartmentCrossPet } from './crosspet-sprites.js';
+import { Lakeside } from './Lakeside.js';
+import { canVisit } from './lounge.js';
 import { studioAudio } from './audio.js';
 
 export interface SelectedEntity {
@@ -60,42 +63,20 @@ interface ActorRuntime {
   nextWanderAt: number;
 }
 
-interface StudioCanvasProps {
+export interface StudioCanvasProps {
+  onOpenWardrobe?: () => void;
   snapshot: StudioSnapshot;
   selected: SelectedEntity | null;
   onSelect: (sel: SelectedEntity | null) => void;
   resetCameraSeq: number;
 }
 
-const DEPT_TO_CROSSPET: Record<DepartmentId, CrossPetCharacterId> = {
-  boss_office: 'gemini',
-  hq: 'gemini',
-  meeting_room: 'gemini',
-  architecture: 'gpt',
-  engineering: 'claude',
-  research: 'grok',
-  qa: 'qwen',
-  security_review: 'glm',
-  design: 'doubao',
-  docs: 'kimi',
-  devops: 'minimax',
-  lounge: 'doubao',
-};
+export const StudioCanvas: React.FC<StudioCanvasProps> = props =>
+  props.snapshot.settings.scene === 'classic' ? <ClassicCanvas {...props}/> :
+    <Lakeside key={JSON.stringify([props.snapshot.mode, props.snapshot.activeProjectId])} {...props}/>;
 
-function appearanceForOverflowAgent(department: DepartmentId, displayName: string): AvatarAppearance {
-  const lower = displayName.toLowerCase();
-  let crosspetId: CrossPetCharacterId = DEPT_TO_CROSSPET[department] ?? 'claude';
-  if (lower.includes('gemini')) crosspetId = 'gemini';
-  else if (lower.includes('gpt')) crosspetId = 'gpt';
-  else if (lower.includes('claude')) crosspetId = 'claude';
-  else if (lower.includes('deepseek')) crosspetId = 'deepseek';
-  else if (lower.includes('grok')) crosspetId = 'grok';
-  else if (lower.includes('qwen') || displayName.includes('千问')) crosspetId = 'qwen';
-  else if (lower.includes('glm')) crosspetId = 'glm';
-  else if (lower.includes('kimi')) crosspetId = 'kimi';
-  else if (lower.includes('minimax')) crosspetId = 'minimax';
-  else if (lower.includes('doubao') || displayName.includes('豆包')) crosspetId = 'doubao';
-
+function appearanceForOverflowAgent(department: DepartmentId): AvatarAppearance {
+  const crosspetId = getDepartmentCrossPet(department);
   return {
     crosspetId,
     hairStyle: 'parted',
@@ -168,7 +149,7 @@ function pickSeatForActor(
   return { seatId: null, tx: fallback.tx, ty: fallback.ty };
 }
 
-export const StudioCanvas: React.FC<StudioCanvasProps> = ({
+const ClassicCanvas: React.FC<StudioCanvasProps> = ({
   snapshot,
   selected,
   onSelect,
@@ -254,10 +235,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     for (const emp of snapshot.roster) {
       const key = `roster:${emp.id}`;
       const existing = map.get(key);
-      const boundAgent = emp.boundAgentId ? agentById.get(emp.boundAgentId) : undefined;
-      const isLiveBound = Boolean(boundAgent && (boundAgent.isLive || boundAgent.workState !== 'idle'));
-      const workState: AgentWorkState = boundAgent ? boundAgent.workState : 'idle';
-      const wantLounge = !isLiveBound && workState === 'idle';
+      const wantLounge = canVisit(emp);
       if (existing && existing.wantLounge && wantLounge) {
         if (existing.seatId) usedSeats.add(existing.seatId);
         usedCoords.add(`${Math.round(existing.targetTx)},${Math.round(existing.targetTy)}`);
@@ -275,9 +253,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
 
       const boundAgent = emp.boundAgentId ? agentById.get(emp.boundAgentId) : undefined;
       const isLiveBound = Boolean(boundAgent && (boundAgent.isLive || boundAgent.workState !== 'idle'));
-      const workState: AgentWorkState = boundAgent ? boundAgent.workState : 'idle';
+      const workState: AgentWorkState = boundAgent?.workState ?? (canVisit(emp) ? 'idle' : 'unknown');
       const dept: DepartmentId = boundAgent ? boundAgent.department : emp.department;
-      const wantLounge = !isLiveBound && workState === 'idle';
+      const wantLounge = canVisit(emp);
 
       const existing = map.get(key);
       if (!existing) {
@@ -354,7 +332,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           rosterId: null,
           agentId: ag.id,
           name: ag.displayName,
-          appearance: appearanceForOverflowAgent(ag.department, ag.displayName),
+          appearance: appearanceForOverflowAgent(ag.department),
           workState: ag.workState,
           department: ag.department,
           isLiveBound: true,
@@ -377,7 +355,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       } else {
         const deptChanged = existing.department !== ag.department;
         existing.name = ag.displayName;
-        existing.appearance = appearanceForOverflowAgent(ag.department, ag.displayName);
+        existing.appearance = appearanceForOverflowAgent(ag.department);
         existing.workState = ag.workState;
         existing.department = ag.department;
         existing.parentId = ag.parentId;
@@ -545,7 +523,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         busyRooms,
         nowMs,
       );
-      renderRoomLabels(ctx, busyRooms);
+      if (snap.settings.showDecorProps) renderRoomLabels(ctx, busyRooms);
 
       // Pass 2: Depth-sorted 1-tile glass partitions, furniture, actor bodies & patrolling studio pet
       type Renderable =

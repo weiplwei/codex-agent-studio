@@ -14,6 +14,7 @@ import {
 import {
   CROSSPET_CATALOG,
   getCrossPetSpriteUrl,
+  getDepartmentCrossPet,
   getOutfitsForCrossPet,
 } from '../studio/crosspet-sprites.js';
 import type { SelectedEntity } from '../studio/StudioCanvas.js';
@@ -26,7 +27,7 @@ interface EmployeeDrawerProps {
   onCustomizeRoster: (
     id: string,
     patch: Partial<Pick<RosterEmployee, 'name' | 'department' | 'personalityTag' | 'appearance'>>,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
 }
 
 function formatDuration(ms: number): string {
@@ -45,11 +46,8 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
   onCustomizeRoster,
 }) => {
   const roster = selected.rosterId ? snapshot.roster.find((r) => r.id === selected.rosterId) : undefined;
-  const agent: AgentInstance | undefined = selected.agentId
-    ? snapshot.agents.find((a) => a.id === selected.agentId)
-    : roster?.boundAgentId
-      ? snapshot.agents.find((a) => a.id === roster.boundAgentId)
-      : undefined;
+  const selectedAgent = selected.agentId ? snapshot.agents.find((a) => a.id === selected.agentId) : undefined;
+  const agent = selectedAgent ?? snapshot.agents.find((a) => a.id === roster?.boundAgentId);
 
   const [editing, setEditing] = useState(false);
   const [nameDraft, setNameDraft] = useState(roster?.name ?? '');
@@ -81,7 +79,7 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
 
   const saveEdit = async () => {
     if (!roster) return;
-    await onCustomizeRoster(roster.id, {
+    const saved = await onCustomizeRoster(roster.id, {
       name: nameDraft.trim() || roster.name,
       department: deptDraft,
       personalityTag: tagDraft.trim(),
@@ -93,7 +91,7 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
         hairColor,
       },
     });
-    setEditing(false);
+    if (saved) setEditing(false);
   };
 
   return (
@@ -102,16 +100,16 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
         <div className="panel-header">
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              {roster && snapshot.settings.avatarStyle === 'crosspet' && (
+              {snapshot.settings.avatarStyle === 'crosspet' && (
                 <img
-                  src={getCrossPetSpriteUrl(roster.appearance.crosspetId ?? 'doubao', 'idle')}
-                  alt={roster.name}
+                  src={getCrossPetSpriteUrl(roster?.appearance.crosspetId ?? getDepartmentCrossPet(deptMeta.id), 'idle')}
+                  alt=""
                   style={{ width: 42, height: 42, objectFit: 'contain', borderRadius: 10, background: '#FFFDF8', border: '1.5px solid #D9BFA3' }}
                 />
               )}
               <div>
                 <h3 className="panel-title">
-                  <span>{agent?.displayName ?? roster?.name}</span>
+                  <span>{roster?.name ?? agent?.displayName}</span>
                   {roster?.rankBadge && (
                     <span className={`status-badge ${roster.id === 'emp-gm' ? 'amber' : ''}`}>
                       {roster.rankBadge}
@@ -123,22 +121,21 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
                         ? agent.isDemo
                           ? '● 演示运行中'
                           : '● 真实运行中'
-                        : '历史/已结束实例'
-                      : '空闲 · 未绑定实例'}
+                        : agent.workState === 'unknown' ? '暂无新状态' : '历史实例'
+                      : '工位待命'}
                   </span>
                 </h3>
                 <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 3 }}>
-                  {roster?.employeeCode ?? 'TMP-SUB'} · {deptMeta.name} · {agent?.roleTitle ?? roster?.roleTitle}
+                  {deptMeta.name} · {roster?.roleTitle ?? agent?.roleTitle}
                 </div>
                 {roster?.reportsTo && (
                   <div style={{ fontSize: 11, color: '#8F5C0C', marginTop: 2, fontWeight: 600 }}>
                     汇报关系：直属上级为 {roster.reportsTo}
-                    {roster.id === 'emp-gm' ? ' · 统管全部 9 位部门员工' : ''}
                   </div>
                 )}
                 {roster?.capabilityBasis && (
                   <div style={{ fontSize: 11, color: '#5C768D', marginTop: 2 }}>
-                    能力分工：{roster.capabilityBasis}
+                    岗位分工：{roster.capabilityBasis}
                   </div>
                 )}
               </div>
@@ -152,9 +149,9 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
         <div className="panel-body">
           {!agent && roster && (
             <div className="cozy-card" style={{ background: '#F7F1E3' }}>
-              <h4>当前状态：空闲 / 未分配真实 Agent 实例</h4>
+              <h4>常驻员工待命</h4>
               <p style={{ margin: 0, fontSize: 12, color: 'var(--ink-muted)' }}>
-                {roster.name} 是工作室常驻 Q版员工。当前没有真实的 Antigravity 会话或 Subagent 绑定到该工位，因此它在休息区自由放松（零模型 Token 消耗）。
+                当前工位没有绑定 Codex 会话或子 Agent。
               </p>
             </div>
           )}
@@ -162,27 +159,31 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
           {agent && (
             <>
               <div className="cozy-card">
-                <h4>运行状态与模型信息</h4>
+                <h4>{agent.isDemo ? '演示实例' : agent.parentId ? 'Codex 子 Agent' : 'Codex 会话'}</h4>
                 <div className="kv-grid">
                   <div>
                     <div className="kv-label">当前状态</div>
                     <div className="kv-value">{WORK_STATE_LABELS[agent.workState]}</div>
                   </div>
                   <div>
-                    <div className="kv-label">运行时长</div>
+                    <div className="kv-label">本轮已记录时长</div>
                     <div className="kv-value">{formatDuration(agent.runtimeMs)}</div>
                   </div>
                   <div>
-                    <div className="kv-label">使用模型</div>
+                    <div className="kv-label">{agent.isDemo ? '演示模型' : '会话模型'}</div>
                     <div className="kv-value">{agent.modelDisplay}</div>
+                  </div>
+                  <div>
+                    <div className="kv-label">会话角色</div>
+                    <div className="kv-value">{agent.roleTitle}</div>
                   </div>
                   <div>
                     <div className="kv-label">推理等级</div>
                     <div className="kv-value">{agent.reasoningTier}</div>
                   </div>
                   <div style={{ gridColumn: '1 / -1' }}>
-                    <div className="kv-label">当前任务摘要</div>
-                    <div className="kv-value">{agent.currentTaskSummary || '未知 / 暂未记录'}</div>
+                    <div className="kv-label">{agent.currentTaskSummary ? '当前任务摘要' : '所属项目'}</div>
+                    <div className="kv-value">{agent.currentTaskSummary || snapshot.projects.find(p => p.id === agent.projectId)?.name || '未指定工作区'}</div>
                   </div>
                   {agent.waitingReason && (
                     <div style={{ gridColumn: '1 / -1' }}>
@@ -192,7 +193,7 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
                   )}
                   {agent.stepProgress && (
                     <div style={{ gridColumn: '1 / -1' }}>
-                      <div className="kv-label">任务清单进度 (来自真实 update_steps)</div>
+                      <div className="kv-label">已上报的任务清单进度</div>
                       <div className="kv-value">
                         {agent.stepProgress.completed} / {agent.stepProgress.total} 步
                         {agent.stepProgress.currentTitle ? ` · ${agent.stepProgress.currentTitle}` : ''}
@@ -207,20 +208,20 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
                   <h4>上下级协同关系</h4>
                   {parentAgent && (
                     <div style={{ marginBottom: 6, fontSize: 12 }}>
-                      上级：
+                      父会话
                       <button
                         type="button"
                         className="cozy-btn"
                         style={{ marginLeft: 6, padding: '2px 8px' }}
                         onClick={() => onSelectAgent(parentAgent.id)}
                       >
-                        {parentAgent.displayName}
+                        {parentAgent.displayName} · {parentAgent.roleTitle}
                       </button>
                     </div>
                   )}
                   {childAgents.length > 0 && (
                     <div style={{ fontSize: 12, display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-                      <span>下级 Subagents：</span>
+                      <span>子 Agent</span>
                       {childAgents.map((c) => (
                         <button
                           key={c.id}
@@ -229,7 +230,7 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
                           style={{ padding: '2px 8px' }}
                           onClick={() => onSelectAgent(c.id)}
                         >
-                          {c.displayName} ({WORK_STATE_LABELS[c.workState]})
+                          {c.displayName} · {c.id.slice(-4)} · {WORK_STATE_LABELS[c.workState]}
                         </button>
                       ))}
                     </div>
@@ -271,7 +272,7 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
               )}
 
               <div className="cozy-card">
-                <h4>最近工具调用 ({agent.recentTools.length})</h4>
+                <h4>最近工具调用</h4>
                 {agent.recentTools.length === 0 ? (
                   <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>暂无工具调用记录</div>
                 ) : (
@@ -289,7 +290,7 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
                       >
                         <div style={{ fontWeight: 700, display: 'flex', justifyContent: 'space-between' }}>
                           <span>{tc.name}</span>
-                          <span>{tc.status === 'error' ? '❌ 失败' : tc.status === 'running' ? '⏳ 执行中' : '✓ 完成'}</span>
+                          <span>{tc.status === 'error' ? '❌ 失败' : tc.status === 'running' ? (agent.isLive ? '执行中' : '未记录结果') : '✓ 完成'}</span>
                         </div>
                         {tc.summary && <div style={{ color: 'var(--ink-muted)', marginTop: 2 }}>{tc.summary}</div>}
                       </div>

@@ -11,6 +11,7 @@ import type { ConversationApiAdapter } from '../adapters/conversation-api-adapte
 import type { DemoAdapter } from '../adapters/demo-adapter.js';
 import { normalizeHookPayload } from '../adapters/hook-adapter.js';
 import { inspectGitWorkspace } from '../adapters/git-adapter.js';
+import { readLoungeSticker } from '../adapters/lounge-stickers.js';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -20,6 +21,7 @@ const MIME_TYPES: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.webp': 'image/webp',
+  '.gif': 'image/gif',
   '.ico': 'image/x-icon',
 };
 
@@ -151,6 +153,7 @@ function renderHtmlEntry(
 }
 
 export async function startStudioHttpWsServer(opts: {
+  edition: 'codex' | 'antigravity';
   host: string;
   port: number;
   webDistDir: string;
@@ -164,11 +167,24 @@ export async function startStudioHttpWsServer(opts: {
 }): Promise<StudioServerHandle> {
   const { engine, bus, conversationApi, demoAdapter, webDistDir } = opts;
   const sseClients = new Set<http.ServerResponse>();
-  const preloadJs = loadSidecarPreloadJs();
+  const codex = opts.edition === 'codex';
+  const preloadJs = codex ? '' : loadSidecarPreloadJs();
+  function localRequest(req: http.IncomingMessage) {
+    const host = req.headers.host;
+    if (!host || !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)) return false;
+    const origin = req.headers.origin;
+    return !origin || origin === 'http://' + host;
+  }
 
   const server = http.createServer(async (req, res) => {
     try {
-      applyCorsHeaders(req, res);
+      if (codex && !localRequest(req)) {
+        sendJson(res, 403, { ok: false, error: '仅允许工作室同源访问' });
+        return;
+      }
+      if (!codex) applyCorsHeaders(req, res);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (codex) res.setHeader('X-Frame-Options', 'DENY');
       const url = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`);
       const pathname = url.pathname;
       const method = (req.method ?? 'GET').toUpperCase();
@@ -179,9 +195,32 @@ export async function startStudioHttpWsServer(opts: {
         return;
       }
 
+      if (codex && pathname === '/api/lounge-stickers/clip' && method === 'GET') {
+        const site = req.headers['sec-fetch-site'];
+        if (site && site !== 'same-origin' && site !== 'none') {
+          sendJson(res, 403, { ok: false, error: '仅允许工作室同源访问' });
+          return;
+        }
+        const clip = await readLoungeSticker(url.searchParams);
+        if (!clip) {
+          sendJson(res, 404, { ok: false, error: 'Sticker not found' });
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': clip.mime,
+          'Content-Length': clip.data.length,
+          'Cache-Control': 'no-store',
+          'Cross-Origin-Resource-Policy': 'same-origin',
+        });
+        res.end(clip.data);
+        return;
+      }
+
       if ((pathname === '/api/health' || pathname === '/healthz') && method === 'GET') {
         sendJson(res, 200, {
           ok: true,
+          edition: opts.edition,
+          pid: process.pid,
           mode: engine.getMode(),
           hostBound: Boolean(opts.hostBound),
           uptimeSec: Math.round(process.uptime()),
@@ -190,7 +229,7 @@ export async function startStudioHttpWsServer(opts: {
         return;
       }
 
-      if (pathname === '/preload.js' && method === 'GET') {
+      if (!codex && pathname === '/preload.js' && method === 'GET') {
         res.writeHead(200, {
           'Content-Type': 'application/javascript; charset=utf-8',
           'Cache-Control': 'no-store',
@@ -211,7 +250,7 @@ export async function startStudioHttpWsServer(opts: {
         return;
       }
 
-      if (pathname === '/api/hooks/event' && method === 'POST') {
+      if (!codex && pathname === '/api/hooks/event' && method === 'POST') {
         const body = await readJsonBody(req);
         const event = normalizeHookPayload(body);
         if (!event) {
@@ -351,6 +390,10 @@ export async function startStudioHttpWsServer(opts: {
 
       const dispatchMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/dispatch$/);
       if (dispatchMatch && method === 'POST') {
+        if (codex) {
+          sendJson(res, 501, { ok: false, error: engine.getCapabilities().taskDispatch.reason });
+          return;
+        }
         const taskId = dispatchMatch[1];
         const snap = engine.getSnapshot('live');
         const task = snap.tasks.find((t) => t.id === taskId);
@@ -447,7 +490,7 @@ export async function startStudioHttpWsServer(opts: {
         if (!isHtmlEntry) {
           const safePath = pathname.replace(/^\/+/, '');
           const resolved = path.resolve(webDistDir, safePath);
-          if (resolved.startsWith(path.resolve(webDistDir)) && fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+          if (resolved.startsWith(path.resolve(webDistDir) + path.sep) && fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
             const ext = path.extname(resolved).toLowerCase();
             const headers: Record<string, string> = {
               'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
@@ -505,7 +548,10 @@ export async function startStudioHttpWsServer(opts: {
   });
 
   const addr = server.address() as AddressInfo;
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({
+    server, path: '/ws', maxPayload: 4096,
+    verifyClient: ({ req }: { req: http.IncomingMessage }) => !codex || localRequest(req),
+  });
   wss.on('error', () => {
     // Guard against transient socket errors crashing the host-bound process
   });

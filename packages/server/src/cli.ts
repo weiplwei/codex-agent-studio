@@ -5,9 +5,9 @@ const hostBound = process.argv.includes('--host-bound') || process.env.STUDIO_HO
 bootStudioServer({ hostBound })
   .then(({ serverHandle, config, shutdown }) => {
     console.log(
-      `🏡 AI Agent Studio (Antigravity Edition) listening on http://${serverHandle.host}:${serverHandle.port}${hostBound ? ' [host-bound]' : ''}`,
+      `🏡 AI Agent Studio (Codex Edition) listening on http://${serverHandle.host}:${serverHandle.port}${hostBound ? ' [host-bound]' : ''}`,
     );
-    console.log(`📂 Watching Antigravity brain dir: ${config.antigravityBrainDir}`);
+    console.log(`📂 Codex sessions (read only): ${config.codexSessionsDir}`);
 
     let shuttingDown = false;
     let guard: HostLivenessGuard | null = null;
@@ -28,12 +28,13 @@ bootStudioServer({ hostBound })
     };
 
     if (hostBound) {
-      const lsAddr = process.env.STUDIO_WATCH_LS_ADDRESS || process.env.ANTIGRAVITY_LS_ADDRESS;
+      const lsAddr = process.env.STUDIO_WATCH_LS_ADDRESS;
       const ppidRaw = process.env.STUDIO_WATCH_PPID;
       const parentPid = ppidRaw ? Number.parseInt(ppidRaw, 10) : undefined;
       guard = new HostLivenessGuard({
         lsAddress: lsAddr,
         parentPid,
+        intervalMs: parentPid && !lsAddr ? 1000 : undefined,
         onExit: (reason) => {
           void shutdownOnce(reason);
         },
@@ -52,9 +53,9 @@ bootStudioServer({ hostBound })
     if (err?.code === 'EADDRINUSE') {
       // Another Studio instance already owns the port; check health and exit cleanly if healthy
       try {
-        const port = process.env.STUDIO_PORT || '4318';
+        const port = process.env.STUDIO_PORT || '4319';
         const resp = await fetch(`http://127.0.0.1:${port}/api/health`);
-        if (resp.ok) {
+        if (resp.ok && (await resp.json() as { edition?: string }).edition === 'codex') {
           process.exit(0);
         }
       } catch {

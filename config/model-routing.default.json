@@ -3,8 +3,8 @@
   "tiers": {
     "high": {
       "label": "高能力模型 (旗舰推理)",
-      "modelAlias": "pro",
-      "preferredModelNames": ["Gemini 4 Neon", "Gemini 4 Carbon"],
+      "modelAlias": "深度推理",
+      "preferredModelNames": ["architect", "reviewer"],
       "suitableFor": [
         "overall_planning",
         "architecture_design",
@@ -16,8 +16,8 @@
     },
     "balanced": {
       "label": "均衡模型 (主力开发)",
-      "modelAlias": "flash",
-      "preferredModelNames": ["Gemini 4 Carbon", "Gemini 4 Hydrogen"],
+      "modelAlias": "均衡开发",
+      "preferredModelNames": ["developer", "tester"],
       "suitableFor": [
         "feature_dev",
         "medium_refactor",
@@ -27,8 +27,8 @@
     },
     "fast": {
       "label": "快速/低成本模型 (高频辅助)",
-      "modelAlias": "flash_lite",
-      "preferredModelNames": ["Gemini 4 Hydrogen"],
+      "modelAlias": "快速辅助",
+      "preferredModelNames": ["explorer", "quick-worker"],
       "suitableFor": [
         "web_research",
         "code_reading",
