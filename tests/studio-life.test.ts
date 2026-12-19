@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCodexRoster } from '@studio/shared';
-import { planStudio, pageSize, movable, commander, visitLength, nearestSeat, dormSeats, roofSeats,
+import { planStudio, pageSize, movable, commander, supervisorFor, visitLength, nearestSeat, dormSeats, roofSeats,
   type Reservations, type Visitor } from '../packages/web/src/studio/studio-life.js';
 import { startBreaks, settleBreak } from '../packages/web/src/studio/lounge.js';
 
@@ -10,15 +10,28 @@ const staff: Visitor[] = createCodexRoster().map(p=>({
 const party:Reservations = Object.fromEntries(staff.map(p=>[p.key,{ floor:'club',until:visitLength }]));
 
 describe('星愿浮岛本地活动',()=>{
-  it('leaves only the commander and two coffee guests in a fully idle building',()=>{
+  it('gives the unbound commander a break alongside the other nine employees',()=>{
     const {location,lounge} = planStudio(staff,startBreaks(),{},0);
-    expect(location.get(commander)).toEqual({floor:'main',seat:1});
-    expect(lounge.guests.map(g=>g.key).sort()).toEqual(['emp-arch','emp-dev-1']);
+    expect(location.get(commander)).toEqual({floor:'main',seat:7});
+    expect(lounge.guests.map(g=>g.key).sort()).toEqual(['emp-dev-1',commander]);
     expect([...location.values()].map(p=>p.floor).sort()).toEqual(
-      ['club','club','club','dorm','dorm','main','main','main','roof','roof']);
+      ['club','club','club','club','dorm','dorm','main','main','roof','roof']);
+  });
+  it('returns GPT to HQ on assignment and lets GPT leave even if the café is full',()=>{
+    const busy = staff.map(p=>p.key===commander ? {...p,live:true,available:false}:p);
+    const working = planStudio(busy,startBreaks(),party,0);
+    expect(working.location.get(commander)).toEqual({floor:'main',seat:1});
+    expect(working.pins[commander]).toBeUndefined();
+    const occupied = planStudio(busy,startBreaks(),{},1);
+    const resting = planStudio(staff,occupied.lounge,{},2,occupied.location);
+    expect(resting.location.get(commander)?.floor).not.toBe('main');
+    expect(planStudio(busy,resting.lounge,{},3,resting.location).location.get(commander)).toEqual({floor:'main',seat:1});
+    expect(supervisorFor(staff,commander)).toBe('emp-arch');
+    expect(supervisorFor(staff,'emp-arch')).toBe(commander);
+    expect(supervisorFor(busy,'emp-arch')).toBeUndefined();
   });
   it('immediately clears reservations on binding, including hidden bindings',()=>{
-    const busy = staff.map((p,i)=>({...p,live:i===1, available:i!==2}));
+    const busy = staff.map((p,i)=>({...p,live:i===1, available:i!==2 && i!==0}));
     const {pins,location} = planStudio(busy,startBreaks(),party,10);
     for (const p of busy.slice(0,3)) {
       expect(movable(p)).toBe(false);
@@ -58,10 +71,10 @@ describe('星愿浮岛本地活动',()=>{
     const {location}=planStudio(extended,startBreaks(),moves,10);
     const seats=[...location.values()].map(p=>p.seat);
     expect(new Set(seats).size).toBe(39);
-    expect(Math.max(...seats.map(i=>Math.floor(i/pageSize)))).toBe(4);
+    expect(Math.max(...seats.map(i=>Math.floor(i/pageSize)))).toBe(3);
     for(const i of seats) expect(roofSeats[i%pageSize]).toBeDefined();
   });
-  for (const floor of ['roof','dorm'] as const) it('seats all nine at unique '+floor+' anchors and respects a dropped guest',()=>{
+  for (const floor of ['roof','dorm'] as const) it('seats all ten at unique '+floor+' anchors and respects a dropped guest',()=>{
     const moves:Reservations = Object.fromEntries(staff.map(p=>[p.key,{floor,until:visitLength}]));
     moves['emp-ops'].zone='0';
     const {location}=planStudio(staff,startBreaks(),moves,1);

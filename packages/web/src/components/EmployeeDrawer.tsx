@@ -122,7 +122,7 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
                           ? '● 演示运行中'
                           : '● 真实运行中'
                         : agent.workState === 'unknown' ? '暂无新状态' : '历史实例'
-                      : '工位待命'}
+                      : roster?.bindingHidden ? '其他项目已绑定' : '空闲'}
                   </span>
                 </h3>
                 <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 3 }}>
@@ -149,9 +149,9 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
         <div className="panel-body">
           {!agent && roster && (
             <div className="cozy-card" style={{ background: '#F7F1E3' }}>
-              <h4>常驻员工待命</h4>
+              <h4>{roster.bindingHidden ? '其他项目已绑定' : '自由活动'}</h4>
               <p style={{ margin: 0, fontSize: 12, color: 'var(--ink-muted)' }}>
-                当前工位没有绑定 Codex 会话或子 Agent。
+                {roster.bindingHidden ? '切换到全部项目查看当前任务。' : '当前没有绑定 Codex 会话或子 Agent，接到任务会自动归队。'}
               </p>
             </div>
           )}

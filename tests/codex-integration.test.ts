@@ -100,6 +100,7 @@ describe('Codex Studio integration', () => {
     await live.scan();
     const finished = await live.snapshot();
     expect(finished.agents[0]).toMatchObject({ isLive: false, workState: 'completed' });
+    expect(finished.roster.find(p => p.id === 'emp-gm')?.boundAgentId).toBeNull();
     expect(finished.timeline.map(entry => entry.type)).toEqual(['task.completed']);
   });
 

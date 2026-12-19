@@ -55,12 +55,12 @@ export const studioPets: Record<StudioPetFloor, readonly [StudioPet, StudioPet]>
     {
       id: 'ragdoll', name: '奶糖 布偶',
       lines: ['喵呜～呼噜呼噜……', '蹭蹭老板手指，超粘人～', '蓝眼睛闪闪发光！'],
-      x: 248, y: 868, size: 57, patrol: 38, period: 12.8, delay: -4.4, facesRight: true,
+      x: 205, y: 868, size: 57, patrol: 28, period: 12.8, delay: -4.4, facesRight: true,
     },
     {
       id: 'british_blue', name: '胖丁 蓝猫',
       lines: ['喵呜……蝴蝶结歪了吗？', '本喵只是毛蓬，才没有胖！', '老板摸摸圆脸蛋～'],
-      x: 1288, y: 868, size: 58, patrol: 29, period: 13.6, delay: -9.2,
+      x: 1330, y: 868, size: 58, patrol: 27, period: 13.6, delay: -9.2,
     },
   ],
 };

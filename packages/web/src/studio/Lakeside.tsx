@@ -12,7 +12,7 @@ import { canVisit, settleBreak, startBreaks, type Guest } from './lounge.js';
 import { ClubFloor, clubDropZone } from './ClubFloor.js';
 import { StudioPets } from './StudioPets.js';
 import { Souvenirs, useSouvenirs } from './Souvenirs.js';
-import { commander, pageSize, type Spot, dormSeats, floors, movable, nearestSeat, planStudio, roofSeats, visitLength, type Floor, type Reservations } from './studio-life.js';
+import { commander, pageSize, type Spot, dormSeats, floors, movable, nearestSeat, planStudio, roofSeats, supervisorFor, visitLength, type Floor, type Reservations } from './studio-life.js';
 import { LoungeScene } from './LoungeScene.js';
 import './lakeside.css';
 
@@ -175,8 +175,11 @@ export function Lakeside({ snapshot, onSelect, selected, resetCameraSeq, onOpenW
   const canMove = (key: string) => people.some(p => p.key === key && movable(p));
   const visitor = lounge.guests.find(g => g.key === inspecting);
   const caught = leisure.find(p => p.key === inspecting && canMove(p.key) && (area !== 'main' || visitor));
-  const supervisor = staff.find(p => p.key === commander && p.available && !p.agent?.isLive)
-    ?? staff.find(p => p.key === 'emp-arch' && p !== caught && canMove(p.key));
+  const supervisorId = caught && supervisorFor(people, caught.key);
+  const supervisor = staff.find(p => p.key === supervisorId);
+  const captain = staff.find(p => p.key === commander);
+  const away = canMove(commander) && location.get(commander);
+  const destination = away && (away.floor === 'main' ? rooms[away.seat].title : floors[away.floor]);
   const movingPerson = carry && staff.find(p => p.key === carry.key && canMove(p.key));
   const validKeys = Object.keys(pins).sort().join('|');
   useEffect(() => {
@@ -419,6 +422,13 @@ export function Lakeside({ snapshot, onSelect, selected, resetCameraSeq, onOpenW
             {members.some(p=>p.agent?.isLive) && <div className="work-light" style={{left:room.left, top:room.top, width:room.right-room.left, height:room.floor-room.top+15}}/>}
             {settings.showDecorProps && <span className="room-sign" style={{ left: room.left + 6, top: room.top + 6,
               fontSize: Math.min(24, captionSize - 1) }}>{room.title}</span>}
+            {i === 1 && !members.length && captain && away && <button className="captain-note"
+              style={{fontSize:captionSize}} title={'去' + destination + '找' + captain.name}
+              onClick={() => {
+                visit(away.floor);
+                if (away.floor === 'roof' || away.floor === 'dorm') setPage(Math.floor(away.seat/pageSize));
+                if (away.floor === 'main' && away.seat === 7) setInspecting(commander);
+              }}>{captain.name} 在{destination} ›</button>}
             {members.map((person, index) => {
               const { agent, look, name, key } = person;
               const guest = lounge.guests.find(g => g.key === key);

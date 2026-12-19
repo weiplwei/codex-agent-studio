@@ -25,7 +25,7 @@ export function startBreaks(): Lounge {
 }
 
 // This clock belongs to the scene. It never advances a task or writes to a snapshot.
-export function arrangeBreaks(state: Lounge, pool: Candidate[], capacity: number): Lounge {
+export function arrangeBreaks(state: Lounge, pool: Candidate[], capacity: number, coffeeFirst?: string): Lounge {
   const { tick } = state;
   const guests = state.guests.filter(g => g.until > tick && g.seat < capacity && pool.some(p => p.key === g.key));
   const recent = [...state.recent];
@@ -36,6 +36,7 @@ export function arrangeBreaks(state: Lounge, pool: Candidate[], capacity: number
     const priority = (p: Candidate) => {
       const rank = recent.indexOf(p.key);
       if (rank !== -1) return 10 + rank;
+      if (seat === 1 && p.key === coffeeFirst) return -3;
       return p.outfit === (seat === 0 ? 'claude' : 'gemini') ? -2 :
         p.outfit === 'deepseek' && seat === 0 ? -1 : 0;
     };

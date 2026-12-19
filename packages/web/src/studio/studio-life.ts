@@ -8,7 +8,12 @@ export const visitLength = 300_000;
 export const commander = 'emp-gm';
 export interface Visitor extends Candidate { available?: boolean; room: number; live: boolean }
 export function movable(p: Visitor) {
-  return p.key !== commander && !!p.available && !p.live;
+  return !!p.available && !p.live;
+}
+
+export function supervisorFor(people: Visitor[], target: string) {
+  return [commander, 'emp-arch'].find(key =>
+    key !== target && people.some(p => p.key === key && movable(p)));
 }
 
 // Filter before rendering. Even the first frame of a real assignment wins over a drag.
@@ -17,10 +22,10 @@ export function validReservations(all: Reservations, people: Visitor[], now: num
     .map(p => [p.key, all[p.key]]));
 }
 
-export const roofSeats = [[302,407],[1068,469],[698,690],[437,770],[840,459],
-  [607,467],[1310,469],[900,805],[987,673]];
+export const roofSeats = [[302,407],[1068,469],[670,652],[407,760],[840,459],
+  [607,467],[1310,469],[888,850],[951,646],[644,855]];
 export const dormSeats = [[766,485],[521,485],[1010,485],[280,485],[1255,485],
-  [589,875],[858,875],[1115,875],[395,875]];
+  [562,875],[770,875],[978,875],[354,875],[1186,875]];
 export function nearestSeat(seats: number[][], x: number, y: number) {
   const distances = seats.map(([a,b]) => Math.hypot(a - x, b - 55 - y));
   return distances.indexOf(Math.min(...distances));
@@ -39,7 +44,7 @@ export function planStudio(people: Visitor[], state: Lounge, moves: Reservations
   const loungeOpen = !desks.some(p => p.room === 7);
   const coffee = pool.filter(p => pins[p.key]?.zone === '7' && pins[p.key]?.floor === 'main').slice(0, loungeOpen ? 2 : 0);
   const free = pool.filter(p => !pins[p.key] && !booked.has(p.key));
-  const lounge = arrangeBreaks(state, free, loungeOpen ? 2 - coffee.length : 0);
+  const lounge = arrangeBreaks(state, free, loungeOpen ? 2 - coffee.length : 0, commander);
   const location = new Map<string, Spot>();
   const occupied = new Set(desks.filter(p => !pins[p.key]).map(p => p.room));
   for (const p of desks) {
