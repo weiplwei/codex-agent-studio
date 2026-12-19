@@ -42,9 +42,13 @@ describe('Codex Studio skill setup', () => {
     const installedSkill = fs.readFileSync(skill, 'utf8');
     expect(instructions).toContain(begin);
     expect(instructions).toContain(end);
-    expect(instructions).toContain('$codex-studio');
+    expect(instructions).not.toContain('$codex-studio');
+    expect(instructions).toContain('交互主对话首轮');
+    expect(instructions).toContain('未打开下述页面');
+    expect(instructions).toContain(`powershell.exe -NoProfile -File '${launcher}' -CodexDesktop`);
     expect(instructions).toContain('open_in_codex');
     expect(installedSkill).toMatch(/^---\r?\nname: codex-studio\r?\n/);
+    expect(installedSkill).toContain('仅当用户明确要求');
     expect(installedSkill).toContain(`powershell.exe -NoProfile -File '${launcher}' -CodexDesktop`);
     expect(installedSkill).not.toContain('__STUDIO_START_PS1__');
 
@@ -53,6 +57,34 @@ describe('Codex Studio skill setup', () => {
     expect(fs.readFileSync(skill, 'utf8')).toBe(installedSkill);
     expect(backupContents(agents)).toEqual([]);
     expect(backupContents(skill)).toEqual([]);
+  });
+
+  it('migrates the original per-task rule once, preserving surrounding text', () => {
+    const old = '在 Windows Codex 桌面端，每次用户任务开始时，主 Agent 先按用户级 $codex-studio 技能启动工作室并用 open_in_codex 在当前对话右侧打开。仅在交互式桌面且有该工具时执行。子 Agent、自动化、用户要求关闭或不打开时跳过。面板失败不阻塞原任务。';
+    const original = `Before\n\n${begin}\n${old}\n${end}\nAfter\n`;
+    fs.writeFileSync(agents, original);
+    configureStudioSkill('install', userHome, codexHome);
+    configureStudioSkill('install', userHome, codexHome);
+    const updated = fs.readFileSync(agents, 'utf8');
+    expect(updated).not.toContain('$codex-studio');
+    expect(updated.split(begin)).toHaveLength(2);
+    expect(updated).toContain('交互主对话首轮');
+    expect(backupContents(agents)).toEqual([original]);
+    configureStudioSkill('uninstall', userHome, codexHome);
+    expect(fs.readFileSync(agents, 'utf8')).toBe('Before\nAfter\n');
+  });
+
+  it('refreshes the managed command when the checkout moves', () => {
+    configureStudioSkill('install', userHome, codexHome);
+    const oldPath = "C:\\Old Studio\\it''s here\\scripts\\start.ps1";
+    for (const file of [agents, skill]) {
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(launcher, () => oldPath));
+    }
+    configureStudioSkill('install', userHome, codexHome);
+    for (const file of [agents, skill]) {
+      expect(fs.readFileSync(file, 'utf8')).toContain(launcher);
+      expect(fs.readFileSync(file, 'utf8')).not.toContain(oldPath);
+    }
   });
 
   it('uses a nonempty override and preserves user instructions and backups on uninstall', () => {
