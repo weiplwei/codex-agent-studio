@@ -1,6 +1,8 @@
 # Codex 工作室 · 星愿浮岛
 
-这是基于 [AI Agent Studio](https://github.com/weiplwei/ai-agent-studio) 的本地 Codex 版。打开办公室就能看到目前有哪些 Codex 线程在工作。场景与换装均在本地运行，不会为了显示状态调用模型。
+在 Codex 桌面端右侧查看主线程与子 Agent 的工作状态。场景与换装均在本地运行，不会为了显示状态调用模型。
+
+星愿浮岛源自 [AI Agent Studio 反重力版](https://github.com/weiplwei/ai-agent-studio)，可以独立安装和更新，无需安装反重力或它的插件。 · [English](README.en.md)
 
 ![星愿浮岛主楼](packages/web/public/scenes/starhouse.png)
 
@@ -8,18 +10,25 @@
 | --- | --- | --- |
 | ![天台夜景](packages/web/public/scenes/roof-night.png) | ![会所夜景](packages/web/public/scenes/club-night.png) | ![宿舍夜景](packages/web/public/scenes/dorm-night.png) |
 
-## 获取 Codex 版
+## Windows 快速安装
 
-[下载 Codex 版 ZIP](https://github.com/weiplwei/ai-agent-studio/archive/refs/heads/codex/starhouse.zip) 并解压，或使用 Git 单独检出此分支。主分支保留反重力版。
+准备好 Codex 桌面端、[Node.js](https://nodejs.org/) 20.11 或更高版本和 npm，确保 PowerShell 可以运行本机脚本。
+
+1. [下载星愿浮岛 ZIP](https://github.com/weiplwei/codex-agent-studio/archive/refs/heads/main.zip)，解压到准备长期存放的目录。
+2. 在含有 `package.json` 的目录打开 PowerShell，运行 `npm run studio:install`。首次安装会下载依赖并构建工作室。
+3. 在 Codex 新对话中开始任务，工作室会在右侧打开。
+
+也可以用 Git 完成下载安装。
 
 ```powershell
-git clone --branch codex/starhouse --single-branch https://github.com/weiplwei/ai-agent-studio.git codex-studio
-cd codex-studio
+git clone https://github.com/weiplwei/codex-agent-studio.git
+cd codex-agent-studio
+npm run studio:install
 ```
 
 ## 在 Codex 右侧自动打开
 
-Windows 桌面版使用用户级 `$codex-studio` Skill。在工作室目录执行一次 `npm run studio:install`，然后在 Codex 里开始任务。需要 Node.js 20.11 以上版本、npm 和可运行本机脚本的 PowerShell。启动器会检查本机服务、首页及其脚本和样式，再通过 `open_in_codex` 打开当前对话的右侧预览。所有本地项目共用一个工作室，子 Agent 和无人值守任务不会另开面板。
+Windows 桌面版使用用户级 `$codex-studio` Skill。启动器会检查本机服务、首页及其脚本和样式，再通过 `open_in_codex` 打开当前对话的右侧预览。所有本地项目共用一个工作室，子 Agent 和无人值守任务不会另开面板。
 
 - 每次启动由主 Agent 按用户指令执行，依赖桌面端提供面板工具。后台对话的打开请求可能排队，切回对话后显示。若旧对话还没加载新指令，可直接输入 `$codex-studio`。若原标签停在连接错误页，服务启动后刷新一次。
 - 彻底退出 Codex 时，自动启动的服务会一起停止。关闭标签或结束一轮任务不会影响其他对话。若已有手动启动的独立服务，Skill 会复用它，仍由原启动者停止。

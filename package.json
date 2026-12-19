@@ -1,5 +1,5 @@
 {
-  "name": "ai-agent-studio",
+  "name": "codex-agent-studio",
   "version": "1.0.3",
   "private": true,
   "description": "Codex 工作室 · 本机多智能体的星愿浮岛",
@@ -29,6 +29,6 @@
     "vitest": "^2.1.8"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=20.11.0"
   }
 }
