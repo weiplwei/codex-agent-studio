@@ -10,6 +10,7 @@ import { Icon } from '../components/Icons.js';
 import { createCodexRoster } from '@studio/shared';
 import { canVisit, settleBreak, startBreaks, type Guest } from './lounge.js';
 import { ClubFloor, clubDropZone } from './ClubFloor.js';
+import { paceSceneAnimations, runSceneFrames, useScenePace, type ScenePace } from './scene-pacing.js';
 import { StudioPets } from './StudioPets.js';
 import { Souvenirs, useSouvenirs } from './Souvenirs.js';
 import { commander, pageSize, type Spot, dormSeats, floors, movable, nearestSeat, planStudio, roofSeats, supervisorFor, visitLength, type Floor, type Reservations } from './studio-life.js';
@@ -90,46 +91,53 @@ function VectorPerson({ person }: { person: Employee }) {
   return <canvas width={260} height={300} ref={ref}/>;
 }
 
-function Atmosphere({ snapshot }: { snapshot: StudioSnapshot }) {
+function Atmosphere({ snapshot, pace, motion }: { snapshot: StudioSnapshot; pace: ScenePace; motion: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const pieces = useRef<ConfettiPiece[]>([]);
+  const particles = useRef<ReturnType<typeof createWeatherParticles>>([]);
   const previous = useRef({ mode: snapshot.mode, trigger: snapshot.celebrationTrigger });
-  const { weather, reducedMotion, lowPerformanceMode } = snapshot.settings;
-  const paused = reducedMotion || lowPerformanceMode;
+  const { weather } = snapshot.settings;
   useEffect(() => {
     const old = previous.current;
     previous.current = { mode: snapshot.mode, trigger: snapshot.celebrationTrigger };
     if (snapshot.mode === old.mode && snapshot.celebrationTrigger > old.trigger) {
       studioAudio.playTone('success');
-      if (!paused) pieces.current = spawnCelebrationConfetti(innerWidth / 2, innerHeight / 3);
-    } else if (snapshot.mode !== old.mode || paused) pieces.current = [];
-  }, [snapshot.celebrationTrigger, snapshot.mode, paused]);
+      if (motion) pieces.current = spawnCelebrationConfetti(innerWidth / 2, innerHeight / 3);
+    } else if (snapshot.mode !== old.mode || !motion) pieces.current = [];
+  }, [snapshot.celebrationTrigger, snapshot.mode, motion]);
   useEffect(() => {
     const el = canvas.current;
-    const ctx = el?.getContext('2d');
-    if (!el || !ctx) return;
-    let particles = createWeatherParticles(0, 1, 1);
+    if (!el || pace === 'hidden') return;
+    if (!motion || (weather === 'clear' && !pieces.current.length)) {
+      if (el.width) el.width = 0;
+      return;
+    }
+    const ctx = el.getContext('2d');
+    if (!ctx) return;
     const resize = () => {
+      if (el.width === el.clientWidth && el.height === el.clientHeight) return;
       el.width = el.clientWidth;
       el.height = el.clientHeight;
-      particles = createWeatherParticles(85, el.width, el.height);
+      particles.current = createWeatherParticles(85, el.width, el.height);
     };
     resize();
-    if (paused || (weather === 'clear' && !pieces.current.length)) return;
-    const timer = window.setInterval(() => {
-      if (document.hidden) return;
-      ctx.clearRect(0, 0, el.width, el.height);
-      renderWeather(ctx, weather, particles, el.width, el.height);
-      pieces.current = renderConfetti(ctx, pieces.current);
-      if (!pieces.current.length && weather === 'clear') {
-        ctx.clearRect(0, 0, el.width, el.height);
-        window.clearInterval(timer);
-      }
-    }, 30);
     window.addEventListener('resize', resize);
-    return () => { window.clearInterval(timer); window.removeEventListener('resize', resize); };
-  }, [weather, paused, snapshot.celebrationTrigger, snapshot.mode]);
-  return <canvas className="atmosphere" ref={canvas} aria-hidden/>;
+    const stop = runSceneFrames(pace, 1000 / 30, (_, elapsed) => {
+      ctx.clearRect(0, 0, el.width, el.height);
+      renderWeather(ctx, weather, particles.current, el.width, el.height, elapsed / 30);
+      pieces.current = renderConfetti(ctx, pieces.current, elapsed / 30);
+      if (!pieces.current.length && weather === 'clear') {
+        el.width = 0;
+        cleanup();
+      }
+    });
+    function cleanup() {
+      stop();
+      window.removeEventListener('resize', resize);
+    }
+    return cleanup;
+  }, [weather, motion, pace, snapshot.celebrationTrigger, snapshot.mode]);
+  return <canvas className="atmosphere" width={0} ref={canvas} aria-hidden/>;
 }
 
 const home = { x: 0, y: 0, zoom: 1 };
@@ -141,6 +149,9 @@ const asVisitor = (person: Employee) => ({...actor(person), room:person.room, li
 
 export function Lakeside({ snapshot, onSelect, selected, resetCameraSeq, onOpenWardrobe }: StudioCanvasProps) {
   const { settings } = snapshot;
+  const pace = useScenePace();
+  const hidden = pace === 'hidden';
+  const scene = useRef<HTMLDivElement>(null);
   const staff = arrange(snapshot);
   const people = staff.map(asVisitor);
   const [breaks, setBreaks] = useState(startBreaks);
@@ -198,6 +209,9 @@ export function Lakeside({ snapshot, onSelect, selected, resetCameraSeq, onOpenW
   const drag = useRef({ id: -1, x: 0, y: 0, origin: home, moved: false, key:"", last:0, swings:0, direction:0 });
   const motion = !settings.reducedMotion && !settings.lowPerformanceMode && !systemQuiet;
   useEffect(() => {
+    if (scene.current && motion) return paceSceneAnimations(scene.current, pace);
+  }, [motion, pace]);
+  useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
     const update = () => setSystemQuiet(media.matches);
     media.addEventListener('change', update);
@@ -216,13 +230,13 @@ export function Lakeside({ snapshot, onSelect, selected, resetCameraSeq, onOpenW
     return () => window.removeEventListener('resize', resize);
   }, [resetCameraSeq]);
   useEffect(() => {
+    if (hidden) return;
     const timer = window.setInterval(() => {
-      if (document.hidden) return;
       setClock(Date.now());
       if (!caught && !selected && !(drag.current.id !== -1 && drag.current.key)) setBreaks({ ...current.current, tick: current.current.tick + 1 });
     }, motion ? 1000 : 2000);
     return () => window.clearInterval(timer);
-  }, [motion, !!caught, !!selected]);
+  }, [hidden, motion, !!caught, !!selected]);
 
   const { w, h } = size;
   const compact = w < 760;
@@ -327,7 +341,7 @@ export function Lakeside({ snapshot, onSelect, selected, resetCameraSeq, onOpenW
   const imageUrl = studioUrl('/scenes/' + (area === 'main' ? 'starhouse' : area) + suffix);
   const skyUrl = studioUrl('/scenes/sky' + suffix);
   const captionSize = Math.min(28, Math.max(14, 11.5 / scale));
-  return <div className="lake" data-area={area} data-phase={phase} data-theme={settings.officeTheme} data-motion={motion}
+  return <div ref={scene} className="lake" data-area={area} data-phase={phase} data-theme={settings.officeTheme} data-motion={motion} data-pace={pace}
     data-demo={snapshot.isDemo}>
     <div className="lake-bleed" style={{ backgroundImage: 'url(' + skyUrl + ')' }}/>
     <div className="camera-area" data-moving={moving}
@@ -370,7 +384,7 @@ export function Lakeside({ snapshot, onSelect, selected, resetCameraSeq, onOpenW
       <div ref={building} className="lake-building" style={{
         width: W, height: H, transform: `translate(${(w - W * scale) / 2 + camera.x}px,${(h - H * scale) / 2 + camera.y}px) scale(${scale})`,
       }}>
-        {area === 'club' ? <ClubFloor guests={leisure.map(actor)} motion={motion} night={phase==='night'}
+        {area === 'club' ? <ClubFloor guests={leisure.map(actor)} motion={motion} pace={pace} night={phase==='night'}
           vector={settings.avatarStyle === 'chibi_vector' ? key=><VectorPerson person={leisure.find(p=>p.key===key)!}/> : undefined}
           placements={Object.fromEntries(leisure.map(p=>[p.key,pins[p.key]?.zone ?? '']))}
           onGuest={setInspecting} shuffle={shuffle} cheer={cheer}/> :
@@ -488,7 +502,7 @@ export function Lakeside({ snapshot, onSelect, selected, resetCameraSeq, onOpenW
         {settings.showPet && <StudioPets floor={area} night={phase==='night'} motion={motion} onPet={()=>earn('pet')}/>}
       </div>
     </div>
-    <Atmosphere snapshot={snapshot}/>
+    <Atmosphere snapshot={snapshot} pace={pace} motion={motion}/>
     {caught && <LoungeScene {...actor(caught)} place={area==='main' ? '咖啡休息区' : floors[area]}
       activity={area==='roof' ? 'garden' : area==='club' ? 'games' : area==='dorm' ?
         location.get(caught.key)!.seat % pageSize < 5 ? 'bed' : 'closet' : undefined}

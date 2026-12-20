@@ -29,6 +29,7 @@ import {
 } from './atmosphere.js';
 import { getDepartmentCrossPet } from './crosspet-sprites.js';
 import { Lakeside } from './Lakeside.js';
+import { runSceneFrames, useScenePace } from './scene-pacing.js';
 import { canVisit } from './lounge.js';
 import { studioAudio } from './audio.js';
 
@@ -155,6 +156,7 @@ const ClassicCanvas: React.FC<StudioCanvasProps> = ({
   onSelect,
   resetCameraSeq,
 }) => {
+  const pace = useScenePace();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const snapshotRef = useRef(snapshot);
   const selectedRef = useRef(selected);
@@ -390,9 +392,6 @@ const ClassicCanvas: React.FC<StudioCanvasProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    let rafId = 0;
-    let lastDraw = 0;
-
     const resize = () => {
       const dpr = Math.min(
         window.devicePixelRatio || 1,
@@ -420,14 +419,20 @@ const ClassicCanvas: React.FC<StudioCanvasProps> = ({
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => resize()) : null;
     ro?.observe(canvas);
 
-    const tick = (nowMs: number) => {
-      rafId = requestAnimationFrame(tick);
+    return () => {
+      window.removeEventListener('resize', resize);
+      ro?.disconnect();
+      resizeFnRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    return runSceneFrames(pace, snapshot.settings.lowPerformanceMode ? 24 : 60, (nowMs, elapsed) => {
       const snap = snapshotRef.current;
-      const targetFps = document.hidden ? 5 : snap.settings.lowPerformanceMode ? 24 : 60;
-      const minInterval = 1000 / targetFps;
-      if (nowMs - lastDraw < minInterval) return;
-      const dt = Math.min(0.08, (nowMs - lastDraw) / 1000 || 0.016);
-      lastDraw = nowMs;
+      const dt = Math.min(0.08, elapsed / 1000);
 
       const viewW = canvas.clientWidth;
       const viewH = canvas.clientHeight;
@@ -672,20 +677,13 @@ const ClassicCanvas: React.FC<StudioCanvasProps> = ({
 
       // Weather & Confetti particles (skipped in low-performance mode)
       if (!snap.settings.lowPerformanceMode && !snap.settings.reducedMotion) {
-        renderWeather(ctx, snap.settings.weather, weatherRef.current, viewW, viewH);
+        renderWeather(ctx, snap.settings.weather, weatherRef.current, viewW, viewH, dt * 60);
       }
       if (confettiRef.current.length > 0) {
-        confettiRef.current = renderConfetti(ctx, confettiRef.current);
+        confettiRef.current = renderConfetti(ctx, confettiRef.current, dt * 60);
       }
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', resize);
-      ro?.disconnect();
-    };
-  }, []);
+    });
+  }, [pace, snapshot.settings.lowPerformanceMode]);
 
   // Pointer pan / cursor-centered zoom / reverse-depth bbox hit-testing
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {

@@ -85,12 +85,13 @@ export function renderWeather(
   particles: WeatherParticle[],
   w: number,
   h: number,
+  steps = 1,
 ): void {
   if (weather === 'clear') return;
   ctx.save();
   for (const p of particles) {
-    p.x += weather === 'rain' ? p.vx * 1.4 : p.vx * 0.5;
-    p.y += weather === 'rain' ? p.vy * 3.2 : p.vy * 0.55;
+    p.x += steps * p.vx * (weather === 'rain' ? 1.4 : 0.5);
+    p.y += steps * p.vy * (weather === 'rain' ? 3.2 : 0.55);
     if (p.y > h) {
       p.y = -10;
       p.x = Math.random() * w;
@@ -137,13 +138,14 @@ export function spawnCelebrationConfetti(cx: number, cy: number): ConfettiPiece[
   return pieces;
 }
 
-export function renderConfetti(ctx: CanvasRenderingContext2D, pieces: ConfettiPiece[]): ConfettiPiece[] {
+export function renderConfetti(ctx: CanvasRenderingContext2D, pieces: ConfettiPiece[], steps = 1): ConfettiPiece[] {
   const alive: ConfettiPiece[] = [];
   for (const c of pieces) {
-    c.x += c.vx;
-    c.y += c.vy;
-    c.vy += 0.12;
-    c.life -= 0.016;
+    c.x += c.vx * steps;
+    // Sum the same gravity increments even when one draw spans multiple steps.
+    c.y += c.vy * steps + 0.12 * steps * (steps - 1) / 2;
+    c.vy += 0.12 * steps;
+    c.life -= 0.016 * steps;
     if (c.life <= 0) continue;
     ctx.save();
     ctx.globalAlpha = Math.max(0, c.life);

@@ -16,6 +16,7 @@ import {
   type ClubRoomId,
 } from './recreation-club.js';
 import { studioUrl } from './studio-url.js';
+import { runSceneFrames, type ScenePace } from './scene-pacing.js';
 import './club-floor.css';
 
 export { clubDropZone } from './recreation-club.js';
@@ -31,32 +32,23 @@ interface ClubFloorProps {
   guests: ClubGuest[];
   night: boolean;
   motion: boolean;
+  pace: ScenePace;
   onGuest: (key: string) => void;
   placements: Record<string, string>;
   shuffle: number;
   cheer: number;
 }
 
-function useClubFrame(motion: boolean): number {
+function useClubFrame(motion: boolean, pace: ScenePace): number {
   const [time, setTime] = useState(0);
   useEffect(() => {
     if (!motion) return;
-    let frame: number;
-    let previous = 0;
-    const draw = (now: number) => {
-      if (now - previous >= 1000 / 30) {
-        previous = now;
-        setTime(now);
-      }
-      frame = requestAnimationFrame(draw);
-    };
-    frame = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(frame);
-  }, [motion]);
+    return runSceneFrames(pace, 30, setTime);
+  }, [motion, pace]);
   return motion ? time : 0;
 }
 
-export function ClubFloor({ vector, guests, night, motion, onGuest, placements, shuffle, cheer }: ClubFloorProps) {
+export function ClubFloor({ vector, guests, night, motion, pace, onGuest, placements, shuffle, cheer }: ClubFloorProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const state = useRef<ClubMatchState | null>(null);
   if (!state.current) state.current = createClubState();
@@ -64,7 +56,8 @@ export function ClubFloor({ vector, guests, night, motion, onGuest, placements, 
   const [match, setMatch] = useState(() => structuredClone(state.current!));
   const [announcement, setAnnouncement] = useState<{ message: string; show: boolean } | null>(null);
   const animated = motion && guests.length > 0;
-  const frame = useClubFrame(animated);
+  const hidden = pace === 'hidden';
+  const frame = useClubFrame(animated, pace);
 
   useLayoutEffect(() => {
     const club = state.current!;
@@ -93,13 +86,13 @@ export function ClubFloor({ vector, guests, night, motion, onGuest, placements, 
   }, [guests, placements, shuffle, cheer]);
 
   useEffect(() => {
-    if (!guests.length) return;
+    if (!guests.length || hidden) return;
     const timer = window.setInterval(() => {
       const club = state.current!;
       if (tickClubMatches(club, Date.now())) setMatch(structuredClone(club));
     }, 250);
     return () => window.clearInterval(timer);
-  }, [guests.length]);
+  }, [guests.length, hidden]);
 
   useEffect(() => {
     if (!announcement) return;
