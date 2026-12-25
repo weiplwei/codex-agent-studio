@@ -3,6 +3,7 @@ import React from 'react';
 const paths = {
   folder: 'M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v1M3 8h17a1 1 0 0 1 1 1l-2 10a2 2 0 0 1-2 1H5a2 2 0 0 1-2-2Z',
   arrow: 'm6 9 6 6 6-6',
+  search: 'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Zm-2 5.5 5 5',
   plus: 'M5 12h14M12 5v14',
   minus: 'M5 12h14',
   fit: 'M3 9V5a2 2 0 0 1 2-2h4M15 3h4a2 2 0 0 1 2 2v4M21 15v4a2 2 0 0 1-2 2h-4M9 21H5a2 2 0 0 1-2-2v-4M8 12h8m-4-4v8',

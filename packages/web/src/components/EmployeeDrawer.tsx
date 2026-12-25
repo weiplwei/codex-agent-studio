@@ -22,6 +22,7 @@ import type { SelectedEntity } from '../studio/StudioCanvas.js';
 interface EmployeeDrawerProps {
   selected: SelectedEntity;
   snapshot: StudioSnapshot;
+  returnToMonitor?: boolean;
   onClose: () => void;
   onSelectAgent: (agentId: string) => void;
   onCustomizeRoster: (
@@ -41,6 +42,7 @@ function formatDuration(ms: number): string {
 export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
   selected,
   snapshot,
+  returnToMonitor,
   onClose,
   onSelectAgent,
   onCustomizeRoster,
@@ -142,7 +144,7 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
             </div>
           </div>
           <button type="button" className="cozy-btn" onClick={onClose}>
-            ✕ 关闭
+            {returnToMonitor ? '← 返回监控' : '✕ 关闭'}
           </button>
         </div>
 
@@ -185,6 +187,12 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
                     <div className="kv-label">{agent.currentTaskSummary ? '当前任务摘要' : '所属项目'}</div>
                     <div className="kv-value">{agent.currentTaskSummary || snapshot.projects.find(p => p.id === agent.projectId)?.name || '未指定工作区'}</div>
                   </div>
+                  {agent.source === 'codex' && (
+                    <div style={{ gridColumn: '1 / -1' }}>
+                      <div className="kv-label">线程 ID</div>
+                      <code style={{ overflowWrap: 'anywhere', userSelect: 'all' }}>{agent.id}</code>
+                    </div>
+                  )}
                   {agent.waitingReason && (
                     <div style={{ gridColumn: '1 / -1' }}>
                       <div className="kv-label">等待原因</div>

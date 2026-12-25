@@ -83,7 +83,7 @@ body,
 .project-select svg { flex-shrink:0; }
 .project-select select { font:inherit; padding:0; max-width:152px; field-sizing:content; color:inherit; background:none; border:none; appearance:none; outline:none; cursor:pointer; }
 .project-select select option { color:#334038; background:ivory; }
-.active-count { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; padding:8px 12px; border-radius:11px;
+.hud-brand .active-count { padding:8px 12px; border-radius:11px;
   background:#e0f1e4; color:#286449; font-size:12px; font-weight:700; }
 .hud-controls { position:relative; gap:4px; padding:7px 10px; }
 .mode-toggle { display:flex; align-items:center; background:#eeeadd; padding:3px; border-radius:13px; margin-right:5px; }
@@ -375,7 +375,7 @@ body,
 @media(max-width:1150px) {
   .hud-top { left:12px; right:12px; top:10px; }
   .hud-controls,.hud-brand { gap:4px; }
-  .active-count { padding:7px; }
+  .hud-brand .active-count { padding:7px; }
   .demo-controls { left:50%; top:69px; transform:translateX(-50%); bottom:auto; padding:4px 7px; }
   .demo-controls button { font-size:11px; padding:4px 8px; }
   .hud-bottom button { padding:0 10px; }

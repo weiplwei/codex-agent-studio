@@ -102,6 +102,43 @@ describe('Codex StudioEngine', () => {
     expect(getAgent('architect-2')).toMatchObject({ displayName: 'Gemini', workState: 'processing' });
   });
 
+  it('shows child-first activity in the inherited workspace while respecting explicit project IDs', () => {
+    const engine = openStudio(tempStudioDir());
+    const publish = publishTo(engine);
+    const main = engine.createProject({ name: 'Studio' });
+    const other = engine.createProject({ name: 'Docs' });
+    publish('task.assigned', 'child', { parentConversationId: 'parent' });
+    publish('task.assigned', 'other-child', { parentConversationId: 'parent', projectId: other.id });
+    publish('task.assigned', 'parent', { projectId: main.id });
+    engine.switchProject(main.id);
+    expect(engine.getSnapshot().timeline.map(entry => entry.agentId)).toEqual(['parent', 'child']);
+    engine.switchProject(other.id);
+    expect(engine.getSnapshot().timeline.map(entry => entry.agentId)).toEqual(['other-child']);
+    engine.switchProject('proj-default');
+    expect(engine.getSnapshot().timeline).toHaveLength(0);
+  });
+
+  it('keeps a live child and its main session visible ahead of newer history in both monitor views', () => {
+    const engine = openStudio(tempStudioDir());
+    const publish = publishTo(engine);
+    const project = engine.createProject({ name: 'Studio' });
+    const older = { projectId: project.id, replay: true, timestamp: new Date(Date.now() - 60_000).toISOString() };
+    publish('task.completed', 'main-thread', older);
+    publish('task.assigned', 'busy-child', { ...older, parentConversationId: 'main-thread', roleHint: 'tester' });
+    for (let i = 0; i < 55; i++) {
+      publish('task.completed', `recent-${i}`, { projectId: project.id, replay: true });
+    }
+
+    for (const scope of [project.id, null]) {
+      engine.switchProject(scope);
+      const snapshot = engine.getSnapshot();
+      expect(snapshot.agents).toHaveLength(50);
+      expect(snapshot.metrics.activeAgentsCount).toBe(1);
+      expect(snapshot.agents.map(a => a.id)).toEqual(expect.arrayContaining(['main-thread', 'busy-child']));
+      expect(snapshot.roster.find(r => r.role === 'qa_engineer')?.boundAgentId).toBe('busy-child');
+    }
+  });
+
   it.each(['task.failed', 'task.completed', 'agent.cancelled'] as const)(
     'recovers a timed-out command after replay, then ignores output after %s',
     (endType) => {

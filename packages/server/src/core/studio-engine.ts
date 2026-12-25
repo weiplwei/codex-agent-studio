@@ -54,6 +54,22 @@ const ROLE_TO_PREF_DEPT: Record<JobRole, DepartmentId> = {
   devops: 'devops',
 };
 
+const SNAPSHOT_AGENT_LIMIT = 50;
+
+// Input is already scoped to the selected workspace and sorted by recency.
+// A busy employee must not disappear behind a burst of completed threads.
+function visibleCodexAgents(agents: AgentInstance[]): AgentInstance[] {
+  if (agents.length <= SNAPSHOT_AGENT_LIMIT) return agents;
+  const live = agents.filter(agent => agent.isLive);
+  const parents = new Set(live.flatMap(agent => [agent.parentId, agent.rootConversationId]));
+  return [
+    ...live.filter(agent => agent.rosterEmployeeId),
+    ...live.filter(agent => !agent.rosterEmployeeId),
+    ...agents.filter(agent => !agent.isLive && parents.has(agent.id)),
+    ...agents.filter(agent => !agent.isLive && !parents.has(agent.id)),
+  ].slice(0, SNAPSHOT_AGENT_LIMIT);
+}
+
 export class StudioEngine {
   private readonly store: JsonStore;
   private readonly historyLimit: number;
@@ -1208,20 +1224,29 @@ export class StudioEngine {
     const scopeCodexWorkspace = this.codexHost && mode === 'live' && activeProjectId !== null;
     const scopedToWorkspace = (item: { projectId: string | null }) =>
       !scopeCodexWorkspace || (item.projectId ?? 'proj-default') === activeProjectId;
+    // Child events may have been persisted before the parent's workspace was known.
+    const withWorkspace = <T extends TimelineEntry | ApprovalAlert>(entry: T): T => {
+      if (!this.codexHost || mode !== 'live' || entry.projectId || !entry.agentId) return entry;
+      const projectId = container.agents.get(entry.agentId)?.projectId;
+      return projectId ? { ...entry, projectId } : entry;
+    };
     const filteredAgents = scopeCodexWorkspace
       ? allAgents.filter(scopedToWorkspace)
       : activeProjectId
         ? allAgents.filter((agent) => !agent.projectId || agent.projectId === activeProjectId || agent.isLive)
         : allAgents;
     const tasks = container.tasks.filter(scopedToWorkspace);
-    const approvals = container.approvals.filter(scopedToWorkspace);
-    const visibleAgentIds = new Set(filteredAgents.slice(0, 50).map((agent) => agent.id));
+    const approvals = container.approvals.map(withWorkspace).filter(scopedToWorkspace);
+    const visibleAgents = this.codexHost && mode === 'live'
+      ? visibleCodexAgents(filteredAgents)
+      : filteredAgents.slice(0, SNAPSHOT_AGENT_LIMIT);
+    const visibleAgentIds = new Set(visibleAgents.map((agent) => agent.id));
     const roster = scopeCodexWorkspace ? container.roster.map((employee) =>
       employee.boundAgentId && !visibleAgentIds.has(employee.boundAgentId)
         ? { ...employee, boundAgentId: null, bindingHidden: true }
         : employee,
     ) : container.roster;
-    const metrics = this.computeMetrics(activeProjectId, filteredAgents, tasks, approvals);
+    const metrics = this.computeMetrics(activeProjectId, filteredAgents, tasks, approvals, mode);
 
     return {
       mode,
@@ -1230,10 +1255,10 @@ export class StudioEngine {
       activeProjectId,
       projects: container.projects,
       roster,
-      agents: filteredAgents.slice(0, 50),
+      agents: visibleAgents,
       tasks,
       approvals,
-      timeline: container.timeline.filter(scopedToWorkspace).slice(-120).reverse(),
+      timeline: container.timeline.map(withWorkspace).filter(scopedToWorkspace).slice(-120).reverse(),
       achievements: computeAchievements(container.roster, allAgents, container.projects.filter((p) => !p.archived).length),
       metrics,
       settings: this.settings,
@@ -1248,6 +1273,7 @@ export class StudioEngine {
     agents: AgentInstance[],
     tasks: StudioTask[],
     approvals: ApprovalAlert[],
+    mode: StudioSnapshot['mode'],
   ): ProjectMonitorMetrics {
     const scopedTasks = projectId ? tasks.filter((t) => t.projectId === projectId) : tasks;
     const modelUsageCounts: Record<string, number> = {};
@@ -1296,8 +1322,9 @@ export class StudioEngine {
       totalInputTokens: totalIn,
       totalCacheReadTokens: totalCache,
       totalOutputTokens: totalOut,
-      tokenAccountingNote:
-        totalIn === null && totalOut === null
+      tokenAccountingNote: mode === 'demo'
+        ? '演示用量为模拟数据，不计入实况统计。'
+        : totalIn === null && totalOut === null && totalCache === null
           ? '当前会话未提供 Token 用量字段（未知/不可用）'
           : '统计自真实会话日志中可获取的 Token 字段',
     };

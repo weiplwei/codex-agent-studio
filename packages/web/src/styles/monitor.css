@@ -1,0 +1,75 @@
+.drawer-panel.project-monitor { width:min(560px, 96vw); }
+.project-monitor .panel-header > div { min-width:0; }
+.monitor-caption { margin-top:3px; font-size:11px; color:var(--ink-muted); }
+.project-monitor .tab-bar { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); }
+.project-monitor .tab-bar button { justify-content:center; padding-inline:0; }
+.project-monitor .panel-body { overflow-wrap:anywhere; }
+.project-monitor .panel-body > * { flex-shrink:0; }
+.monitor-sync, .session-heading, .monitor-timeline-scope {
+  display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:12px;
+}
+.monitor-sync { color:#306b57; font-weight:700; flex-wrap:wrap; }
+.monitor-sync::before { content:''; background:currentColor; width:7px; height:7px; border-radius:50%; }
+.monitor-sync[data-transport="offline"], .monitor-summary .alert { color:#a33629; }
+.monitor-sync time { margin-left:auto; font-size:11px; font-weight:400; color:var(--ink-muted); }
+.monitor-summary dl { display:flex; margin:12px 0 0; text-align:center; }
+.monitor-summary dl > div { flex:1; border-left:1px solid #eee5d6; }
+.monitor-summary dl > div:first-child { border:0; color:#267462; }
+.monitor-summary dt { color:var(--ink-muted); font-size:11px; }
+.monitor-summary dd { margin:2px 0 0; font-size:18px; font-weight:750; font-variant-numeric:tabular-nums; }
+
+.session-list { display:grid; grid-template-columns:minmax(0, 1fr); gap:9px; }
+.session-heading h4 { margin:0; font-size:14px; color:var(--oak-dark); }
+.session-heading h4 span { color:var(--ink-muted); margin-left:3px; font-size:12px; }
+.session-heading label { display:flex; align-items:center; gap:5px; color:var(--ink-muted); cursor:pointer; }
+.session-heading input { accent-color:#267462; margin:0; width:15px; height:15px; }
+.session-search {
+  display:flex; align-items:center; gap:7px; padding:0 10px; color:var(--ink-muted);
+  border:1px solid var(--oak-border); background:#fff; border-radius:10px;
+}
+.session-search:focus-within { border-color:#267462; box-shadow:0 0 0 2px #26746224; }
+.session-search input {
+  min-width:0; flex:1; border:0; background:none; padding:9px 0; color:var(--ink-primary);
+  font:inherit; font-size:12px; outline:none;
+}
+.session-empty { font-size:12px; text-align:center; padding:18px 0; color:var(--ink-muted); }
+.session-group { border:1px solid #e1d0b9; border-radius:13px; background:#fff; overflow:hidden; }
+.session-group-heading {
+  display:flex; align-items:center; gap:6px; padding:4px 10px; background:#f6eddd;
+  font-size:12px; color:var(--oak-dark);
+}
+.session-group-heading > svg, .session-group code { flex-shrink:0; }
+.session-group code { color:var(--ink-muted); font-size:10px; }
+.session-group-heading strong, .session-name strong, .monitor-caption {
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.session-list button { font:inherit; border:0; background:none; cursor:pointer; }
+.session-list button:focus-visible { outline:2px solid #267462; outline-offset:-2px; }
+.session-group-heading button, .session-empty button {
+  display:flex; align-items:center; justify-content:center; gap:2px; color:#206a58;
+  font-size:11px; font-weight:700; padding:5px 0 5px 6px; margin-left:auto; flex-shrink:0;
+}
+.session-group-heading button:hover, .session-empty button:hover { text-decoration:underline; }
+.session-empty button { margin:3px auto 0; }
+.session-group-heading button svg { transform:rotate(-90deg); }
+.session-row { display:flex; align-items:center; gap:9px; width:100%; padding:10px; text-align:left; color:inherit; }
+.session-row + .session-row { border-top:1px solid #f1eadf; }
+.session-row:hover { background:#f5f9f4; }
+.session-branch {
+  width:11px; height:16px; margin:-12px 0 0 4px; border:solid #d7c7af; border-width:0 0 1.5px 1.5px;
+  border-bottom-left-radius:6px; flex-shrink:0;
+}
+.session-row img { width:34px; height:34px; object-fit:contain; }
+.session-text { min-width:0; flex:1; }
+.session-name { display:flex; align-items:baseline; gap:6px; font-size:13px; }
+.session-info { display:block; margin-top:3px; line-height:1.45; color:var(--ink-muted); font-size:11px; }
+.session-row .status-badge { padding:4px 7px; }
+
+@media (max-width:480px) {
+  .project-monitor .tab-bar { gap:4px; padding:8px 10px; }
+  .project-monitor .monitor-summary { padding:10px; }
+  .session-row { padding:9px 8px; gap:6px; }
+  .session-row img { width:28px; height:28px; }
+  .session-branch { width:8px; margin-left:1px; }
+  .session-row .status-badge { padding:3px 6px; font-size:10px; }
+}

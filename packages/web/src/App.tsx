@@ -14,6 +14,7 @@ export const App: React.FC = () => {
   const { snapshot, transport, error, apiCall } = useStudioConnection();
   const [selected, setSelected] = useState<SelectedEntity | null>(null);
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+  const [monitorLiveOnly, setMonitorLiveOnly] = useState(false);
   const [resetCameraSeq, setResetCameraSeq] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -21,12 +22,18 @@ export const App: React.FC = () => {
     function dismiss(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         setSelected(null);
-        setActiveModal(null);
+        if (!selected) setActiveModal(null);
       }
     }
     document.addEventListener('keydown', dismiss);
     return () => document.removeEventListener('keydown', dismiss);
-  }, []);
+  }, [selected]);
+
+  useEffect(() => {
+    if (activeModal === 'monitor' && selected?.agentId && !snapshot?.agents.some(a => a.id === selected.agentId)) {
+      setSelected(null);
+    }
+  }, [activeModal, selected, snapshot]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -58,6 +65,11 @@ export const App: React.FC = () => {
       await apiCall('/api/projects/switch', { method: 'POST', body: JSON.stringify({ projectId }) });
       setSelected(null);
     }, '项目切换失败');
+  };
+
+  const selectAgent = (agentId: string) => {
+    const agent = snapshot?.agents.find(item => item.id === agentId);
+    if (agent) setSelected({ rosterId: agent.rosterEmployeeId, agentId });
   };
 
   const handleUpdateSettings = async (patch: Partial<StudioSettings>) => {
@@ -113,6 +125,11 @@ export const App: React.FC = () => {
         connected={transport !== 'offline'}
         transport={transport}
         onSwitchProject={switchProject}
+        onShowActive={() => {
+          setSelected(null);
+          setMonitorLiveOnly(true);
+          setActiveModal('monitor');
+        }}
         onToggleMode={(mode) => handleAction(async () => {
           await apiCall('/api/mode', { method: 'POST', body: JSON.stringify({ mode }) });
           setSelected(null);
@@ -127,6 +144,7 @@ export const App: React.FC = () => {
         isDemo={snapshot.isDemo}
         onOpenModal={(modal) => {
           setSelected(null);
+          setMonitorLiveOnly(false);
           setActiveModal(modal);
         }}
         onResetCamera={() => setResetCameraSeq((n) => n + 1)}
@@ -141,11 +159,9 @@ export const App: React.FC = () => {
           key={selected.rosterId ?? selected.agentId}
           selected={selected}
           snapshot={snapshot}
+          returnToMonitor={activeModal === 'monitor'}
           onClose={() => setSelected(null)}
-          onSelectAgent={(agentId) => {
-            const ag = snapshot.agents.find((a) => a.id === agentId);
-            setSelected({ rosterId: ag?.rosterEmployeeId ?? null, agentId });
-          }}
+          onSelectAgent={selectAgent}
           onCustomizeRoster={(id, patch) => handleCustomizeRoster(id, patch, '员工外观与档案已更新')}
         />
       )}
@@ -168,28 +184,26 @@ export const App: React.FC = () => {
       )}
 
       {activeModal === 'monitor' && (
-        <ProjectMonitorDrawer
-          snapshot={snapshot}
-          connection={transport}
-          onSelectAgent={(agentId) => {
-            const agent = snapshot.agents.find((item) => item.id === agentId);
-            if (!agent) return;
-            setActiveModal(null);
-            setSelected({ rosterId: agent.rosterEmployeeId, agentId });
-          }}
-          onClose={() => setActiveModal(null)}
-          onCreateProject={async (payload) => {
-            await apiCall('/api/projects', { method: 'POST', body: JSON.stringify(payload) });
-          }}
-          onSwitchProject={switchProject}
-          onArchiveProject={async (id, archived) => {
-            await apiCall(`/api/projects/${encodeURIComponent(id)}/archive`, {
-              method: 'POST',
-              body: JSON.stringify({ archived }),
-            });
-          }}
-          onToast={showToast}
-        />
+        <div hidden={!!selected}>
+          <ProjectMonitorDrawer
+            snapshot={snapshot}
+            connection={transport}
+            initialLiveOnly={monitorLiveOnly}
+            onSelectAgent={selectAgent}
+            onClose={() => setActiveModal(null)}
+            onCreateProject={async (payload) => {
+              await apiCall('/api/projects', { method: 'POST', body: JSON.stringify(payload) });
+            }}
+            onSwitchProject={switchProject}
+            onArchiveProject={async (id, archived) => {
+              await apiCall(`/api/projects/${encodeURIComponent(id)}/archive`, {
+                method: 'POST',
+                body: JSON.stringify({ archived }),
+              });
+            }}
+            onToast={showToast}
+          />
+        </div>
       )}
 
       {(activeModal === 'customize' || activeModal === 'achievements') && (

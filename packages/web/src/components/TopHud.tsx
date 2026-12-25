@@ -8,6 +8,7 @@ interface TopHudProps {
   connected: boolean;
   transport?: 'live' | 'polling' | 'offline';
   onSwitchProject: (projectId: string | null) => void;
+  onShowActive: () => void;
   onToggleMode: (mode: 'live' | 'demo') => void;
   onUpdateSettings: (patch: Partial<StudioSettings>) => void;
 }
@@ -16,7 +17,7 @@ const weather = { clear: '晴朗', rain: '细雨', snow: '初雪', sakura: '樱�
 const times = { auto: '自动', morning: '清晨', day: '白昼', sunset: '傍晚', night: '夜晚' };
 
 export const TopHud: React.FC<TopHudProps> = ({
-  snapshot, connected, transport, onSwitchProject, onToggleMode, onUpdateSettings: update,
+  snapshot, connected, transport, onSwitchProject, onShowActive, onToggleMode, onUpdateSettings: update,
 }) => {
   const { settings, metrics, projects, activeProjectId, isDemo } = snapshot;
   const [open, setOpen] = useState(false);
@@ -53,7 +54,9 @@ export const TopHud: React.FC<TopHudProps> = ({
         </select>
         <Icon name="arrow" size={14}/>
       </label>
-      <span className="active-count"><Icon name="team" size={17}/>{metrics.activeAgentsCount} 人工作中</span>
+      <button type="button" className="active-count" onClick={onShowActive} title="查看工作中的会话">
+        <Icon name="team" size={17}/>{metrics.activeAgentsCount} 人工作中
+      </button>
     </div>
     <div className="hud-glass hud-controls" ref={controls}>
       <div className="mode-toggle" data-demo={isDemo}>

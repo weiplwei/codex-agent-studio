@@ -64,6 +64,20 @@ function postJson(body: unknown): RequestInit {
 }
 
 describe('Codex Studio integration', () => {
+  it('labels demo token counts separately from live accounting', async () => {
+    const app = await startStudio();
+    await app.request('/api/mode', postJson({ mode: 'demo' }));
+    const demo = await app.snapshot();
+    expect(demo.metrics.totalInputTokens).toBeGreaterThan(0);
+    expect(demo.metrics.tokenAccountingNote).toContain('演示');
+    expect(demo.metrics.tokenAccountingNote).not.toContain('真实会话日志');
+
+    await app.request('/api/mode', postJson({ mode: 'live' }));
+    const live = await app.snapshot();
+    expect(live.metrics.totalInputTokens).toBeNull();
+    expect(live.metrics.tokenAccountingNote).not.toContain('演示');
+  });
+
   it('retains clothing on the right employee after switching modes and restarting', async () => {
     const live = await startStudio();
     const change = await live.request('/api/roster/emp-gm', postJson({ appearance: { crosspetId: 'gpt-astra' } }));

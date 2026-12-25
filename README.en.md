@@ -12,4 +12,6 @@ For standalone mode, run `scripts\start.bat` to install missing dependencies, bu
 
 The studio reads recent rollout files from `$CODEX_HOME/sessions` or `~/.codex/sessions`. Set `STUDIO_CODEX_SESSIONS_DIR` to override the directory. It displays roles, tool activity, models and token accounting when recorded. Task drafts stay local. Start or cancel work and handle permission requests in Codex. Demo and live events are separate. Clothing and scene preferences are shared.
 
+Click the active count at the top to see who's working, or open **项目监控** in the dock to see recent sessions grouped with their subagents. Search by project, employee, role, model or thread ID. **本组活动** shows recent events for the whole group, including members hidden by the search or active filter. The monitor lists up to 50 threads and uses the latest 120 events in the selected workspace. If the live connection drops, the panel polls the local server while it reconnects.
+
 The character artwork carries the original [CrossPet attribution and non-commercial share-alike terms](THIRD_PARTY_NOTICES.md). The [scene notes](docs/SCENE.md) describe the separate background art.

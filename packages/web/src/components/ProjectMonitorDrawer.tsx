@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { WORK_STATE_LABELS, type StudioSnapshot } from '@studio/shared';
+import type { StudioSnapshot } from '@studio/shared';
 import { studioUrl } from '../studio/studio-url.js';
+import { groupSessions, sessionTimeline } from './monitor-sessions.js';
+import { SessionList } from './SessionList.js';
+import '../styles/monitor.css';
 
 interface GitInspectResponse {
   available: boolean;
@@ -15,6 +18,7 @@ interface GitInspectResponse {
 interface ProjectMonitorDrawerProps {
   snapshot: StudioSnapshot;
   connection: 'live' | 'polling' | 'offline';
+  initialLiveOnly?: boolean;
   onSelectAgent: (agentId: string) => void;
   onClose: () => void;
   onCreateProject: (payload: { name: string; workspacePath: string; description: string }) => Promise<void>;
@@ -26,6 +30,7 @@ interface ProjectMonitorDrawerProps {
 export const ProjectMonitorDrawer: React.FC<ProjectMonitorDrawerProps> = ({
   snapshot,
   connection,
+  initialLiveOnly = false,
   onSelectAgent,
   onClose,
   onCreateProject,
@@ -34,6 +39,9 @@ export const ProjectMonitorDrawer: React.FC<ProjectMonitorDrawerProps> = ({
   onToast,
 }) => {
   const [tab, setTab] = useState<'overview' | 'timeline' | 'git' | 'projects'>('overview');
+  const [query, setQuery] = useState('');
+  const [liveOnly, setLiveOnly] = useState(initialLiveOnly);
+  const [timelineGroupId, setTimelineGroupId] = useState<string | null>(null);
   const [gitInfo, setGitInfo] = useState<GitInspectResponse | null>(null);
   const [newName, setNewName] = useState('');
   const [newPath, setNewPath] = useState('');
@@ -41,6 +49,11 @@ export const ProjectMonitorDrawer: React.FC<ProjectMonitorDrawerProps> = ({
   const [savingProject, setSavingProject] = useState(false);
 
   const activeProj = snapshot.projects.find((p) => p.id === snapshot.activeProjectId);
+
+  useEffect(() => {
+    setTimelineGroupId(null);
+    setQuery('');
+  }, [snapshot.activeProjectId, snapshot.isDemo]);
 
   useEffect(() => {
     setGitInfo(null);
@@ -64,7 +77,8 @@ export const ProjectMonitorDrawer: React.FC<ProjectMonitorDrawerProps> = ({
 
   const { metrics } = snapshot;
   const queuedTasks = snapshot.tasks.filter((task) => task.status === 'queued' || task.status === 'blocked').length;
-  const sessions = snapshot.agents.filter((agent) => agent.isDemo === snapshot.isDemo && (snapshot.isDemo || agent.source === 'codex'));
+  const groups = groupSessions(snapshot);
+  const timeline = sessionTimeline(snapshot.timeline, groups, timelineGroupId);
   const capabilities = [
     ['Codex 本地会话读取', snapshot.capabilities.transcriptWatcher],
     ['授权提醒', snapshot.capabilities.approvalAction],
@@ -74,11 +88,11 @@ export const ProjectMonitorDrawer: React.FC<ProjectMonitorDrawerProps> = ({
 
   return (
     <div className="drawer-backdrop" onClick={onClose}>
-      <aside className="drawer-panel" style={{ width: 'min(560px, 96vw)' }} onClick={(e) => e.stopPropagation()} aria-label="项目监控面板">
+      <aside className="drawer-panel project-monitor" onClick={(e) => e.stopPropagation()} aria-label="项目监控面板">
         <div className="panel-header">
           <div>
             <h3 className="panel-title">项目监控</h3>
-            <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
+            <div className="monitor-caption">
               {activeProj ? activeProj.name : '全部项目'} · {snapshot.isDemo ? '演示数据' : 'Codex 本地会话'}
             </div>
           </div>
@@ -91,66 +105,36 @@ export const ProjectMonitorDrawer: React.FC<ProjectMonitorDrawerProps> = ({
           <button type="button" className={`cozy-btn ${tab === 'overview' ? 'primary' : ''}`} onClick={() => setTab('overview')}>
             运行概览
           </button>
-          <button type="button" className={`cozy-btn ${tab === 'timeline' ? 'primary' : ''}`} onClick={() => setTab('timeline')}>
-            活动时间线 ({snapshot.timeline.length})
+          <button type="button" className={`cozy-btn ${tab === 'timeline' ? 'primary' : ''}`} onClick={() => { setTimelineGroupId(null); setTab('timeline'); }}>
+            活动时间线
           </button>
           <button type="button" className={`cozy-btn ${tab === 'git' ? 'primary' : ''}`} onClick={() => setTab('git')}>
             Git 变更
           </button>
           <button type="button" className={`cozy-btn ${tab === 'projects' ? 'primary' : ''}`} onClick={() => setTab('projects')}>
-            多项目管理
+            项目管理
           </button>
         </div>
 
-        <div className="panel-body">
+        <div className="panel-body" key={tab}>
           {tab === 'overview' && (
             <>
-              <div className="cozy-card">
-                <h4>{connectionLabel}</h4>
-                {connection === 'offline' && <small>上次同步 {new Date(snapshot.generatedAt).toLocaleTimeString()}</small>}
-                <div className="kv-grid">
-                  <div>
-                    <div className="kv-label">活跃实例</div>
-                    <div className="kv-value">{metrics.activeAgentsCount}</div>
-                  </div>
-                  <div>
-                    <div className="kv-label">待执行队列</div>
-                    <div className="kv-value">{queuedTasks}</div>
-                  </div>
-                  <div>
-                    <div className="kv-label">完成记录</div>
-                    <div className="kv-value">{metrics.completedTasksCount}</div>
-                  </div>
-                  <div>
-                    <div className="kv-label">失败与报错记录</div>
-                    <div className="kv-value" style={{ color: metrics.failedTasksCount > 0 ? '#9E2A2B' : undefined }}>
-                      {metrics.failedTasksCount}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="kv-label">需人工介入</div>
-                    <div className="kv-value" style={{ color: metrics.attentionRequiredCount > 0 ? '#9E422B' : undefined }}>
-                      {metrics.attentionRequiredCount}
-                    </div>
-                  </div>
+              <section className="cozy-card monitor-summary">
+                <div className="monitor-sync" data-transport={connection} role="status">
+                  {connectionLabel}
+                  <time dateTime={snapshot.generatedAt}>上次同步 {new Date(snapshot.generatedAt).toLocaleTimeString()}</time>
                 </div>
-              </div>
-
-              <div className="cozy-card">
-                <h4>{snapshot.isDemo ? '演示实例' : 'Codex 会话与子 Agent'}</h4>
-                {sessions.length === 0 && <p>当前项目暂无会话记录。</p>}
-                <div style={{ display: 'grid', gap: 6 }}>
-                  {sessions.map((session) => (
-                    <button key={session.id} type="button" className="cozy-btn" onClick={() => onSelectAgent(session.id)}
-                      style={{ justifyContent: 'space-between', whiteSpace: 'normal', textAlign: 'left' }}>
-                      <span>{session.displayName} · {session.roleTitle} · {session.modelDisplay}</span>
-                      <span className={`status-badge ${session.isLive ? (session.isDemo ? 'amber' : 'sage') : ''}`}>
-                        {WORK_STATE_LABELS[session.workState]}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
+                <dl>
+                  <div><dt>工作中</dt><dd>{metrics.activeAgentsCount}</dd></div>
+                  <div><dt>待执行</dt><dd>{queuedTasks}</dd></div>
+                  <div><dt>已完成</dt><dd>{metrics.completedTasksCount}</dd></div>
+                  <div><dt>失败</dt><dd className={metrics.failedTasksCount ? 'alert' : ''}>{metrics.failedTasksCount}</dd></div>
+                  <div><dt>需介入</dt><dd className={metrics.attentionRequiredCount ? 'alert' : ''}>{metrics.attentionRequiredCount}</dd></div>
+                </dl>
+              </section>
+              <SessionList snapshot={snapshot} groups={groups} query={query} liveOnly={liveOnly}
+                onQuery={setQuery} onLiveOnly={setLiveOnly} onSelectAgent={onSelectAgent}
+                onTimeline={id => { setTimelineGroupId(id); setTab('timeline'); }} />
 
               <div className="cozy-card">
                 <h4>{snapshot.isDemo ? '演示模型分布' : '已记录的模型分布'}</h4>
@@ -169,7 +153,7 @@ export const ProjectMonitorDrawer: React.FC<ProjectMonitorDrawerProps> = ({
               </div>
 
               <div className="cozy-card">
-                <h4>已记录的 Token 用量</h4>
+                <h4>{snapshot.isDemo ? '演示 Token 用量' : '已记录的 Token 用量'}</h4>
                 <div className="kv-grid">
                   <div>
                     <div className="kv-label">Input Tokens</div>
@@ -203,10 +187,16 @@ export const ProjectMonitorDrawer: React.FC<ProjectMonitorDrawerProps> = ({
 
           {tab === 'timeline' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {snapshot.timeline.length === 0 ? (
-                <div className="cozy-card" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>暂无事件记录</div>
+              <div className="monitor-timeline-scope">
+                <strong>{timelineGroupId ? `会话组 #${timelineGroupId.slice(-6)}` : '全部活动'} · {timeline.length} 条</strong>
+                {timelineGroupId && <button type="button" className="cozy-btn" onClick={() => setTimelineGroupId(null)}>查看全部</button>}
+              </div>
+              {timeline.length === 0 ? (
+                <div className="cozy-card" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                  {timelineGroupId ? '最近的活动中没有这组会话的记录。' : '暂无事件记录'}
+                </div>
               ) : (
-                snapshot.timeline.map((ev) => (
+                timeline.map((ev) => (
                   <div
                     key={ev.id}
                     className="cozy-card"
@@ -224,8 +214,8 @@ export const ProjectMonitorDrawer: React.FC<ProjectMonitorDrawerProps> = ({
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--ink-muted)' }}>
-                      <span>{ev.agentName}</span>
-                      <span>{new Date(ev.timestamp).toLocaleTimeString()}</span>
+                      <span>{ev.agentName} {ev.agentId && <code>#{ev.agentId.slice(-6)}</code>}</span>
+                      <time dateTime={ev.timestamp}>{new Date(ev.timestamp).toLocaleString()}</time>
                     </div>
                     <div style={{ fontSize: 12, marginTop: 3 }}>{ev.summary}</div>
                   </div>
